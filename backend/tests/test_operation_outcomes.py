@@ -108,6 +108,38 @@ def test_partial_work_is_retained_and_rollover_not_started(root, monkeypatch):
     assert ops.run_operation(root, "sync", "next")["status"] == "completed"
 
 
+def test_optional_banter_skip_allows_final_cache_refresh(root, monkeypatch):
+    monkeypatch.setattr(sync_engine, "execute_git_backup", fake_backup(root))
+    def rollover(log_callback=None):
+        for name in ["sweep", "journals", "work", "xp", "watch", "indexes", "banter"]:
+            ops.step(name)
+        ops.skipped("OpenRouter banter is not configured")
+        ops.step("biometrics")
+        ops.step("holocron")
+    monkeypatch.setattr(sync_engine, "run_midnight_rollover", rollover)
+    cache = root / "Bridge/.navis_cache/sector_cache.json"
+    cache.parent.mkdir()
+    cache.write_text("{}")
+    result = ops.run_operation(root, "rollover", "optional-skip")
+    assert result["status"] == "completed"
+    assert result["recovery"] == "none"
+    assert not cache.exists()
+    assert next(s for s in result["steps"] if s["id"] == "banter")["status"] == "skipped"
+    assert result["steps"][-1]["status"] == "completed"
+
+
+@pytest.mark.parametrize("configured,key,provider,skip", [
+    ("", "", "openrouter", True), ("config", "", "openrouter", True),
+    ("", "key", "openrouter", True), ("config", "key", "openrouter", False),
+    ("", "", "ollama", False),
+])
+def test_banter_skip_is_limited_to_unconfigured_cloud(monkeypatch, configured, key, provider, skip):
+    monkeypatch.setenv("NAVIS_AI_PROVIDER", provider)
+    monkeypatch.setenv("NAVIS_OPENROUTER_CONFIG", configured)
+    monkeypatch.setenv("OPENROUTER_API_KEY", key)
+    assert bool(sync_engine._banter_skip_reason()) is skip
+
+
 def test_restart_exposes_uncertain_commit_and_blocks_automatic_replay(root, monkeypatch):
     monkeypatch.setattr(sync_engine, "execute_git_backup", fake_backup(root, crash=True))
     with pytest.raises(KeyboardInterrupt):

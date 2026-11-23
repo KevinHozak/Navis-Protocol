@@ -1,4 +1,4 @@
-from services.operation_outcomes import committed as operation_committed, failure as operation_failure, note as operation_note, step as operation_step
+from services.operation_outcomes import committed as operation_committed, failure as operation_failure, note as operation_note, skipped as operation_skipped, step as operation_step
 import os
 import re
 import json
@@ -51,6 +51,13 @@ def _biometrics_script_path():
         return configured
     backend_root = Path(__file__).resolve().parents[1]
     return str(backend_root / "scripts" / "sync_biometrics.py")
+
+
+def _banter_skip_reason():
+    if os.environ.get("NAVIS_AI_PROVIDER", "openrouter").strip().lower() in ("", "openrouter"):
+        if not os.environ.get("NAVIS_OPENROUTER_CONFIG") or not os.environ.get("OPENROUTER_API_KEY"):
+            return "OpenRouter banter is not configured; optional generation skipped."
+    return None
 
 
 def _run_biometrics_sync(script_path):
@@ -377,8 +384,10 @@ def execute_git_backup(log_callback=None):
             )
         subprocess.run(
             (["git", "--git-dir", fixture_git, "--work-tree", NAVIS_ROOT] if fixture_mode else ["git"])
-            + (["add", "--", "Bridge", "Journal", "Companions", ":(exclude)Bridge/.navis_operations"]
-               if fixture_mode else ["add", "--all", "--", ".", ":(exclude)Bridge/.navis_operations"]),
+            # A literal ignored directory in a pathspec makes Git fail even
+            # when it is an exclusion. The wildcard prefix avoids that lookup.
+            + (["add", "--", "Bridge", "Journal", "Companions", ":(exclude,glob)**/.navis_operations/**"]
+               if fixture_mode else ["add", "--all", "--", ".", ":(exclude,glob)**/.navis_operations/**"]),
             cwd=NAVIS_ROOT,
             check=True,
             capture_output=True,
@@ -716,6 +725,9 @@ def run_midnight_rollover(log_callback=None):
             log_callback("⏳ Generating fresh squad banter...")
         if fixture_mode:
             _log("🧪 FIXTURE MODE: squad banter integration disabled.")
+        elif (skip_reason := _banter_skip_reason()):
+            operation_skipped(skip_reason)
+            _log(f"ℹ️ SQUAD BANTER: {skip_reason}")
         else:
             from services.banter_generator import generate_squad_banter
 
