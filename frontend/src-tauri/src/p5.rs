@@ -1157,9 +1157,16 @@ time.sleep(30)
         let action_state=state.clone();let action_proposal=proposal.to_string();
         let action=std::thread::spawn(move||portal_preview_action_with_timeout(&action_state,&action_proposal,"approve",json!({"proposal_id":action_proposal,"approved":true}),std::time::Duration::from_secs(3)));
         let deadline=std::time::Instant::now()+std::time::Duration::from_secs(5);
-        while !started.exists()&&std::time::Instant::now()<deadline{std::thread::sleep(std::time::Duration::from_millis(10));}
-        assert!(started.exists(),"descendant must start before timeout assertion");
-        let pid=std::fs::read_to_string(&started).unwrap().trim().parse::<u32>().unwrap();
+        let mut observed_pid=None;
+        while std::time::Instant::now()<deadline {
+            if let Ok(contents)=std::fs::read_to_string(&started) {
+                if let Ok(pid)=contents.trim().parse::<u32>() {
+                    if pid!=0 { observed_pid=Some(pid); break; }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let pid=observed_pid.expect("complete nonzero descendant PID must arrive before timeout assertion");
         let handle=unsafe{windows_sys::Win32::System::Threading::OpenProcess(windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE,0,pid)};
         assert!(!handle.is_null(),"descendant process must be observable alive before timeout");
         let live=unsafe{windows_sys::Win32::System::Threading::WaitForSingleObject(handle,0)==windows_sys::Win32::Foundation::WAIT_TIMEOUT};

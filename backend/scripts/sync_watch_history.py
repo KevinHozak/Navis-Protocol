@@ -3,7 +3,7 @@ import sys
 import sqlite3
 import re
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from collections import defaultdict
 from pathlib import Path
 
@@ -161,7 +161,7 @@ def sync_watch_history():
     else:
         start_dt = datetime(last_sync.year, last_sync.month, last_sync.day)
 
-    end_dt = datetime(today.year, today.month, today.day + 1)
+    end_dt = datetime(today.year, today.month, today.day) + timedelta(days=1)
 
     by_day = fetch_watch_history(start_dt, end_dt)
     counts = {

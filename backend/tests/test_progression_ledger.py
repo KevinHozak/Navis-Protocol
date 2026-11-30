@@ -149,6 +149,50 @@ def test_projection_failure_is_reported_after_commit_and_retry_repairs(vault):
     assert projection["companions"]["Keeper"]["ledger_xp"] == 15
 
 
+@pytest.mark.parametrize("winerror", [5, 32, 33])
+def test_projection_retries_windows_lock_without_duplicate_award(vault, monkeypatch, winerror):
+    root, _ = vault
+    replace = db.os.replace
+    attempts = []
+    def locked_replace(source, destination):
+        attempts.append(destination)
+        if len(attempts) <= 2:
+            error = PermissionError("synthetic Windows lock")
+            error.winerror = winerror
+            raise error
+        return replace(source, destination)
+    monkeypatch.setattr(db.os, "replace", locked_replace)
+    monkeypatch.setattr(db.time, "sleep", lambda _: None)
+    assert db.record_award(manual_event())["created"] is True
+    assert db.record_award(manual_event())["created"] is False
+    assert db.get_total_xp("keeper") == 15
+    projection = json.loads((root / "Bridge/CompanionStats.json").read_text(encoding="utf-8-sig"))
+    assert projection["companions"]["Keeper"]["ledger_xp"] == 15
+    assert not list(root.rglob(".xp-projection-*"))
+
+
+@pytest.mark.parametrize("winerror,expected_attempts", [(5, 8), (32, 8), (33, 8), (None, 1)])
+def test_persistent_projection_denial_preserves_files_and_ledger(vault, monkeypatch, winerror, expected_attempts):
+    root, _ = vault
+    stats = root / "Bridge/CompanionStats.json"
+    original = stats.read_bytes()
+    attempts = []
+    def denied_replace(*args):
+        attempts.append(args)
+        error = PermissionError("synthetic persistent denial")
+        if winerror is not None:
+            error.winerror = winerror
+        raise error
+    monkeypatch.setattr(db.os, "replace", denied_replace)
+    monkeypatch.setattr(db.time, "sleep", lambda _: None)
+    with pytest.raises(db.ProjectionError, match="ledger committed"):
+        db.record_award(manual_event())
+    assert len(attempts) == expected_attempts
+    assert db.get_total_xp("keeper") == 15
+    assert stats.read_bytes() == original
+    assert not list(root.rglob(".xp-projection-*"))
+
+
 def test_fastapi_and_direct_ledger_share_the_same_idempotent_contract(vault, monkeypatch):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     import main

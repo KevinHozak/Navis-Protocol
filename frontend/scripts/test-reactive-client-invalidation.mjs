@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import vm from 'node:vm';
+import { isHolocronInputChange } from '../src/lib/holocronRefresh.mjs';
 
 if (!vm.SourceTextModule) {
   const result = spawnSync(process.execPath, ['--experimental-vm-modules', fileURLToPath(import.meta.url)], { stdio: 'inherit' });
@@ -336,9 +337,11 @@ async function setupDesktopApi(isNative = true, options = {}) {
 {
   const requestedUrls = [];
   let statusRefreshed = 0;
+  const holocronInputs = [];
 
   const mockBridgeHomeContext = {
     onRefreshStatus: () => { statusRefreshed++; },
+    holocronRefresh: { current: { onChange: (event) => { if (isHolocronInputChange(event)) holocronInputs.push(event.path); } } },
     setHolocron: (data) => { mockBridgeHomeContext.holocron = data; },
     setReadiness: (data) => { mockBridgeHomeContext.readiness = data; },
     setAvailableMissions: (data) => { mockBridgeHomeContext.missions = data; },
@@ -374,7 +377,9 @@ async function setupDesktopApi(isNative = true, options = {}) {
   // Dispatch Holocron change
   requestedUrls.length = 0;
   await mockBridgeHomeContext.handleBridgeEvent({ type: 'bridge', path: 'Bridge/Holocron/Weekly/2026-W40.json', action: 'modified' });
-  assert.ok(requestedUrls.includes('/api/holocron/weekly/current'), 'Holocron must be invalidated on holocron change');
+  assert.equal(holocronInputs.length, 0, 'Holocron output must not retrigger generation');
+  await mockBridgeHomeContext.handleBridgeEvent({ type: 'journal', path: 'Journal/2026/11/2026-11-30.md', action: 'modified' });
+  assert.deepEqual(holocronInputs, ['Journal/2026/11/2026-11-30.md'], 'Journal changes must reach Holocron refresh');
 
   // Dispatch Mission change
   requestedUrls.length = 0;

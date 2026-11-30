@@ -167,6 +167,15 @@ def committed():
         current.save()
 
 
+def skipped(reason):
+    """Record an intentionally disabled optional integration without a failure."""
+    current = _current.get()
+    if current and current.active is not None:
+        current.value["steps"][current.active].update(
+            status="skipped", persistence="not_attempted", reason=reason)
+        current.save()
+
+
 def note(message):
     """Conservative adapter for legacy helpers which return errors as strings."""
     current = _current.get()

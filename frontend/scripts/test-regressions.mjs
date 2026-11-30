@@ -25,6 +25,7 @@ const scripts = [
   'test-combat-theater-assets.mjs',
   'test-combat-synergies.mjs',
   'test-vault-change-event.mjs',
+  'test-holocron-refresh.mjs',
   'test-reactive-client-invalidation.mjs',
   'test-operation-outcomes.cjs',
   'test-holocron-evidence.cjs',

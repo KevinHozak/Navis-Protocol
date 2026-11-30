@@ -2,11 +2,14 @@
 import subprocess
 from unittest.mock import Mock
 
+import pytest
+
 from services import sync_engine, rpg_engine
 from scripts import sync_watch_history
 
 
-def test_backup_includes_keeper_and_realms_and_retries_cleanly(tmp_path, monkeypatch):
+@pytest.mark.parametrize("ignored_receipts", [False, True])
+def test_backup_includes_keeper_and_realms_and_retries_cleanly(tmp_path, monkeypatch, ignored_receipts):
     def git(*args):
         return subprocess.run(
             ["git", *args], cwd=tmp_path, check=True,
@@ -27,6 +30,11 @@ def test_backup_includes_keeper_and_realms_and_retries_cleanly(tmp_path, monkeyp
     (keeper / "navis_progression.db").write_bytes(b"before")
     git("add", ".")
     git("commit", "-m", "baseline")
+    if ignored_receipts:
+        (tmp_path / ".gitignore").write_text("Bridge/.navis_operations/\n")
+    receipts = tmp_path / "Bridge" / ".navis_operations"
+    receipts.mkdir(parents=True)
+    (receipts / "job.json").write_text("{}")
     (keeper / "XP.md").write_text("After")
     (keeper / "navis_progression.db").write_bytes(b"after")
     realm = tmp_path / "Realms" / "Emerald Sea"
@@ -35,7 +43,8 @@ def test_backup_includes_keeper_and_realms_and_retries_cleanly(tmp_path, monkeyp
     (realm / "Overworld.png").write_bytes(b"synthetic image")
 
     assert "SAVE COMPLETE" in sync_engine.execute_git_backup()
-    assert git("status", "--porcelain") == ""
+    assert git("status", "--porcelain", "--", "Keeper", "Realms") == ""
+    assert ".navis_operations" not in git("ls-files")
     assert git("show", "HEAD:Keeper/XP.md") == "After"
     assert "Realms/Emerald Sea/Overworld.png" in git("ls-files")
     saved_head = git("rev-parse", "HEAD")

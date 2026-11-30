@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { apiFetch, apiUrl, vaultAssetUrl, subscribeVaultStream } from '../lib/desktopApi';
+import { createHolocronRefresh } from '../lib/holocronRefresh.mjs';
 
 import {
   READINESS_CATEGORIES,
@@ -35,19 +36,24 @@ export default function BridgeHome({
   const [savingSlot, setSavingSlot] = useState(null);
   const [saveError, setSaveError] = useState(null);
   const [holocron, setHolocron] = useState(null);
+  const holocronRefresh = useRef(null);
 
   useEffect(() => {
     let isCancelled = false;
-    apiFetch('/api/holocron/weekly/current')
+    const refresh = createHolocronRefresh(() => apiFetch('/api/holocron/weekly/current')
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!isCancelled && data) {
           setHolocron(data);
         }
       })
-      .catch(() => {});
+      .catch(() => {}));
+    holocronRefresh.current = refresh;
+    refresh.start();
     return () => {
       isCancelled = true;
+      refresh.stop();
+      if (holocronRefresh.current === refresh) holocronRefresh.current = null;
     };
   }, []);
 
@@ -131,14 +137,7 @@ export default function BridgeHome({
         if (onRefreshStatus) onRefreshStatus();
       }
 
-      if (path.includes('holocron') || path.includes('journal')) {
-        apiFetch('/api/holocron/weekly/current')
-          .then((res) => (res.ok ? res.json() : null))
-          .then((data) => {
-            if (data) setHolocron(data);
-          })
-          .catch(() => {});
-      }
+      holocronRefresh.current?.onChange(event);
 
       if (path.includes('readiness') || path.includes('biometrics') || path.includes('vitals') || path.includes('status.json')) {
         apiFetch('/api/readiness')
