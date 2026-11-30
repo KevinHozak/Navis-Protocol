@@ -35,3 +35,7 @@ libc = "0.2"
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 default = ["custom-protocol"]
+
+[profile.dev]
+debug = 0
+incremental = false
