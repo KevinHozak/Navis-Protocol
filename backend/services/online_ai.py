@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import math
 import os
@@ -12,6 +11,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from services.ai_provider import MODEL as PORTAL_MODEL
 
 
 MODEL = "gemini-2.5-flash"
@@ -139,14 +140,14 @@ def diagnostics() -> dict[str, Any]:
         ).fetchone()
     finally:
         conn.close()
-    key_available = bool(os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY"))
+    key_available = False
     reviewed = datetime.strptime(PRICE_REVIEW_DATE, "%Y-%m-%d").replace(tzinfo=timezone.utc)
     age = (datetime.now(timezone.utc) - reviewed).days
     return {
         "enabled": config.get("enabled") is True,
         "allow_vault_content": config.get("allow_vault_content") is True,
-        "provider": "gemini",
-        "model": MODEL,
+        "provider": "portal",
+        "model": PORTAL_MODEL,
         "api_key_available": key_available,
         "monthly_budget_usd": budget,
         "month_to_date_reserved_usd": round(float(row[0]), 8),
@@ -228,40 +229,4 @@ def _settle(request_id: str, reserve_usd: float, usage: Any, *, pricing: Pricing
 
 
 async def generate(prompt: str, *, feature: str, system: str | None = None, contents: Any = None) -> tuple[str, Any]:
-    config = _read_config()
-    if config.get("allow_vault_content") is not True and feature in {"neural_chat", "warroom", "reid", "forge"}:
-        raise OnlineAIError("Online Vault-derived context is disabled. Enable the separate Vault-content opt-in to continue.")
-    input_chars = len(prompt) + len(system or "")
-    if contents is not None:
-        input_chars = max(input_chars, sum(len(str(getattr(part, "text", ""))) for item in contents for part in getattr(item, "parts", [])))
-    request_id, reserve_usd = _reserve(feature, input_chars)
-    try:
-        from google import genai
-        from google.genai import types
-
-        api_key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
-        client = genai.Client(api_key=api_key)
-        result = await asyncio.to_thread(
-            client.models.generate_content,
-            model=MODEL,
-            contents=contents if contents is not None else prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system,
-                max_output_tokens=MAX_OUTPUT_TOKENS,
-            ),
-        )
-        _settle(request_id, reserve_usd, getattr(result, "usage_metadata", None))
-        text = getattr(result, "text", None)
-        if not isinstance(text, str) or not text.strip():
-            raise OnlineAIError("Online provider returned no text.")
-        return text.strip(), getattr(result, "usage_metadata", None)
-    except OnlineAIError:
-        raise
-    except Exception as exc:
-        # The request may have reached the provider; keep the worst-case reservation.
-        conn = _db()
-        try:
-            conn.execute("UPDATE usage SET state='unknown_usage' WHERE request_id=?", (request_id,))
-        finally:
-            conn.close()
-        raise OnlineAIError("Online generation failed; the request reservation remains in the monthly budget.") from exc
+    raise OnlineAIError("Direct Gemini generation is disabled. This workflow requires an approved Portal route.")

@@ -265,7 +265,7 @@ def execute_realm_hop(new_realm_name, squad_names=None):
     try:
         from services.banter_generator import generate_squad_banter
 
-        generate_squad_banter(count=3)
+        generate_squad_banter(count=3, background=True)
     except Exception as e:
         print(f"⚠️ Error generating banter after realm hop: {e}")
 

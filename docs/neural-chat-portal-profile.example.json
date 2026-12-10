@@ -1,0 +1,13 @@
+{
+  "schema_version": 2,
+  "host_mode": "shared",
+  "feature": "neural_chat",
+  "portal_release_root": "<reviewed installed Portal release directory>",
+  "portal_release_id": "<reviewed release SHA-256>",
+  "portal_state": "<Protocol-approved Portal state directory>",
+  "app_key_target": "Navis-Portal/Protocol/navis-protocol-neural-chat/deepseek-parasail",
+  "alias": "neural-chat-deepseek-parasail",
+  "commitment": "<Protocol-owned app and alias commitment SHA-256>",
+  "canonical_model_id": "deepseek/deepseek-v4.1-flash-20260910",
+  "endpoint_tag": "parasail/fp8"
+}

@@ -3,11 +3,6 @@
 class AudioEngine {
   constructor() {
     this.enabled = true;
-    this.ttsEnabled = true;
-    
-    if (typeof window !== 'undefined') {
-      this.synth = window.speechSynthesis;
-    }
   }
 
   playSFX(url) {
@@ -77,46 +72,6 @@ class AudioEngine {
     }
   }
 
-  say(text, voiceName = null) {
-    if (!this.ttsEnabled || !this.synth) return;
-    
-    // Clean markdown and operational tags from text
-    let cleanText = text.replace(/\[SHOUT\]|\[\/SHOUT\]|\[WHISPER\]|\[\/WHISPER\]/g, '');
-    cleanText = cleanText.replace(/[*_`#]/g, '');
-    cleanText = cleanText.replace(/\[\[(.*?)\]\]/g, '$1');
-    cleanText = cleanText.replace(/(op|hop):\/\/\S+/g, '');
-
-    const utterance = new SpeechSynthesisUtterance(cleanText);
-    
-    // Adjust tactical prosody
-    if (text.includes('[SHOUT]')) {
-      utterance.volume = 1.0;
-      utterance.rate = 1.2;
-    } else if (text.includes('[WHISPER]')) {
-      utterance.volume = 0.4;
-      utterance.rate = 0.8;
-    } else {
-      utterance.volume = 0.8;
-      utterance.rate = 1.0;
-    }
-
-    if (voiceName) {
-      const voices = this.synth.getVoices();
-      // Try to find a matching voice by name, or fallback to the first English female/male voice loosely matching
-      const voice = voices.find(v => v.name.includes(voiceName)) || voices.find(v => v.lang.startsWith('en'));
-      if (voice) {
-        utterance.voice = voice;
-      }
-    }
-
-    this.synth.speak(utterance);
-  }
-
-  stopAll() {
-    if (this.synth) {
-      this.synth.cancel();
-    }
-  }
 }
 
 // Singleton instance

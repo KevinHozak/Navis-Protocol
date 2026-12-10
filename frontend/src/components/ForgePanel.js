@@ -7,7 +7,6 @@ import { apiFetch, invokeNative, isTauriRuntime } from '@/lib/desktopApi';
 export default function ForgePanel({ initialType = 'Companion' }) {
   const [entityType, setEntityType] = useState(initialType);
   const [name, setName] = useState('');
-  const [provider, setProvider] = useState('default');
   const [portalOptIn, setPortalOptIn] = useState(false);
   const [externalTextConsent, setExternalTextConsent] = useState(false);
 
@@ -44,21 +43,22 @@ export default function ForgePanel({ initialType = 'Companion' }) {
   };
 
   const submitForge = async () => {
-    if (!name || !prompt || (provider === 'portal' && (!portalOptIn || !externalTextConsent))) return;
-    if (provider === 'portal' && isTauriRuntime() && !isTopLevel()) { setResult('Portal Forge is unavailable inside an embedded frame.'); return; }
+    if (!name || !prompt || (!portalOptIn || !externalTextConsent)) return;
+    if (isTauriRuntime() && !isTopLevel()) { setResult('Portal Forge is unavailable inside an embedded frame.'); return; }
     setLoading(true);
     setResult(null);
     setBlueprint(null);
-    const operationId=provider==='portal' ? crypto.randomUUID() : null;
+    const operationId=crypto.randomUUID();
     activePortalOperation.current=operationId;
     try {
       const res = await apiFetch('/api/forge/submit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(provider === 'portal'
-          ? { entity_type: entityType, name, prompt, provider, portal_opt_in: portalOptIn,
-              allow_external_text: externalTextConsent, operation_id: operationId }
-          : { entity_type: entityType, name, prompt })
+        body: JSON.stringify({
+          entity_type: entityType, name, prompt, provider: 'portal',
+          portal_opt_in: portalOptIn, allow_external_text: externalTextConsent,
+          operation_id: operationId,
+        })
       });
       const data = await res.json();
       if (data.status === 'success') {
@@ -147,24 +147,17 @@ export default function ForgePanel({ initialType = 'Companion' }) {
               placeholder="Describe the entity in detail..."
             />
           </div>
-          <div>
-            <label className="block text-sm font-bold text-slate-400 mb-1">Generation route</label>
-            <select value={provider} disabled={loading} onChange={(event) => setProvider(event.target.value)}
-              className="w-full bg-slate-800 border border-slate-600 rounded p-2 text-white">
-              <option value="default">Default provider</option>
-              <option value="portal">Portal</option>
-            </select>
-          </div>
-          {provider === 'portal' && <div className="space-y-2 rounded border border-amber-500/30 bg-amber-950/20 p-3 text-sm">
+          <div className="space-y-2 rounded border border-amber-500/30 bg-amber-950/20 p-3 text-sm">
+            <p>Kimi K3.1 Pro via Navis-Portal</p>
             {isTauriRuntime() ? <button type="button" onClick={checkPortalHost} className="rounded border border-amber-400/40 px-2 py-1">Check host status</button> : <p className="text-amber-200">Browser requests attach read-only to a running registered host. If it is stopped, start it manually or use Navis desktop.</p>}
             {hostStatus && <p role="status">{hostStatus}</p>}
             <label className="flex gap-2"><input type="checkbox" checked={portalOptIn} disabled={loading} onChange={(event) => setPortalOptIn(event.target.checked)} /> Use Portal for this request.</label>
             <label className="flex gap-2"><input type="checkbox" checked={externalTextConsent} disabled={loading} onChange={(event) => setExternalTextConsent(event.target.checked)} /> Send this concept to the configured external text service.</label>
             <p className="text-amber-200">Desktop connects and pins the host. Configured manual profiles remain supported. Preview output stays temporary until you approve it.</p>
             {loading && isTauriRuntime() && <button type="button" onClick={cancelPortalForge} className="rounded border border-red-400/40 px-2 py-1">Cancel Portal request</button>}
-          </div>}
+          </div>
           <button 
-            onClick={submitForge} disabled={loading || !name || !prompt || (provider === 'portal' && (!portalOptIn || !externalTextConsent))}
+            onClick={submitForge} disabled={loading || !name || !prompt || (!portalOptIn || !externalTextConsent)}
             className="w-full py-2 bg-orange-600 hover:bg-orange-500 disabled:bg-slate-700 text-white font-bold rounded flex justify-center items-center"
           >
             {loading ? 'Blueprinting...' : 'Generate Blueprint'}

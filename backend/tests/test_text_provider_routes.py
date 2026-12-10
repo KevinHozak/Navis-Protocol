@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from services.openrouter_provider import diagnostics
+from services.ai_provider import diagnostics
 
 
 def test_diagnostics_are_read_only_and_do_not_expose_key(monkeypatch, tmp_path):
@@ -35,7 +35,7 @@ def test_native_disabled_routes_make_no_vault_or_accounting_writes(tmp_path, pac
         backend = bundle / 'backend'
     vault = tmp_path / 'vault'
     vault.mkdir()
-    env = {**os.environ, 'NAVIS_AI_PROVIDER': 'openrouter', 'NAVIS_ROOT': str(vault), 'PYTHONDONTWRITEBYTECODE': '1'}
+    env = {**os.environ, 'NAVIS_AI_PROVIDER': 'openrouter', 'NAVIS_PORTAL_ENABLED': '0', 'NAVIS_ROOT': str(vault), 'PYTHONDONTWRITEBYTECODE': '1'}
     env.pop('NAVIS_OPENROUTER_CONFIG', None)
     env.pop('OPENROUTER_API_KEY', None)
     for path, body, status in [
@@ -53,7 +53,7 @@ def test_native_disabled_routes_make_no_vault_or_accounting_writes(tmp_path, pac
         if status == 200:
             assert result['body']['enabled'] is False
         else:
-            assert ('not generated' if 'banter' in path else 'disabled') in result['body']['detail']
+            assert 'Portal has no approved' in result['body']['detail']
     assert not list(vault.rglob('*'))
 
 
@@ -61,10 +61,10 @@ def test_web_disabled_polish_keeps_original_and_returns_safe_diagnostic(monkeypa
     from fastapi.testclient import TestClient
     from main import app
     monkeypatch.delenv('NAVIS_OPENROUTER_CONFIG', raising=False)
-    monkeypatch.setenv('NAVIS_AI_PROVIDER', 'openrouter')
+    monkeypatch.setenv('NAVIS_PORTAL_ENABLED', '0')
     with TestClient(app) as client:
         status = client.get('/api/ai/text/status')
         assert status.status_code == 200 and status.json()['enabled'] is False
         response = client.post('/api/journal/entry/polish', json={'entry': '- [ ] Original synthetic draft', 'section': 'sanctum'})
         assert response.status_code == 503
-        assert 'disabled' in response.json()['detail']
+        assert 'Portal has no approved' in response.json()['detail']

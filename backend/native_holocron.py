@@ -2,6 +2,7 @@
 import asyncio
 import contextlib
 import json
+from services.ai_provider import ProviderError
 import os
 import sys
 
@@ -63,7 +64,7 @@ def dispatch(path: str, method: str = "GET", body: dict = None) -> dict:
         debrief = share_safe(debrief)
         holocron_data["tactical_debrief"] = debrief
         holocron_data["debrief_source"] = source
-        holocron_data["evidence"]["interpretation"]["kind"] = "ai_interpretation" if source in {"ollama", "openrouter"} else "deterministic_summary"
+        holocron_data["evidence"]["interpretation"]["kind"] = "ai_interpretation" if source in {"ollama", "openrouter", "portal"} else "deterministic_summary"
 
         # Persist updated debrief in json artifact if it exists on disk
         artifact_path = os.path.join(NAVIS_ROOT, "Bridge", "Holocron", "Weekly", f"{week_id}.json")
@@ -106,6 +107,8 @@ def main():
         with contextlib.redirect_stdout(sys.stderr):
             result = dispatch(path, method, body)
         json.dump({"status": 200, "body": result}, sys.stdout, ensure_ascii=False)
+    except ProviderError as error:
+        json.dump({"status": 503, "body": {"detail": str(error)}}, sys.stdout)
     except (ValueError, KeyError, FileNotFoundError) as error:
         json.dump({"status": 400, "body": {"detail": str(error)}}, sys.stdout)
     except Exception as error:

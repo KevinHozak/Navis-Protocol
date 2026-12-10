@@ -110,15 +110,13 @@ def test_vault_content_is_disabled_until_separate_opt_in(isolated_guard):
 
 def test_background_generation_paths_have_no_paid_provider_fallback():
     backend = Path(__file__).resolve().parents[1]
-    main_source = (backend / "main.py").read_text(encoding="utf-8")
     sync_source = (backend / "services" / "sync_engine.py").read_text(encoding="utf-8")
     realm_source = (backend / "services" / "moongate.py").read_text(encoding="utf-8")
     banter_source = (backend / "services" / "banter_generator.py").read_text(encoding="utf-8")
     image_source = (backend / "batch_generate_cards.py").read_text(encoding="utf-8")
 
-    assert "# War Room includes recent journals and persona dossiers; it stays local-only." in main_source
     assert "generate_content(" not in sync_source
-    assert "provider = OllamaProvider()" in banter_source
-    assert "generate_squad_banter(count=3)" in realm_source
+    assert 'feature="banter", background=background' in banter_source
+    assert "generate_squad_banter(count=3, background=True)" in realm_source
     assert "generate_images(" not in image_source
     assert "embed_content(" not in banter_source

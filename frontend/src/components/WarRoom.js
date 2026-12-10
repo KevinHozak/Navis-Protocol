@@ -181,7 +181,7 @@ export default function WarRoom() {
         signal: controller.signal,
       });
       if (!res.ok) {
-        throw await conversationError(res, "War Room initialization failed. Verify Python dependencies, start Ollama, and check the configured model.");
+        throw await conversationError(res, "War Room initialization failed. Check the Navis-Portal workflow status.");
       }
       
       let assistantResponse = "";
@@ -235,7 +235,7 @@ export default function WarRoom() {
         signal: controller.signal,
       });
       if (!res.ok) {
-        throw await conversationError(res, "War Room generation failed. Verify Python dependencies, start Ollama, and check the configured model.");
+        throw await conversationError(res, "War Room generation failed. Check the Navis-Portal workflow status.");
       }
       
       let assistantResponse = "";

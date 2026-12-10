@@ -54,9 +54,11 @@ def _biometrics_script_path():
 
 
 def _banter_skip_reason():
-    if os.environ.get("NAVIS_AI_PROVIDER", "openrouter").strip().lower() in ("", "openrouter"):
-        if not os.environ.get("NAVIS_OPENROUTER_CONFIG") or not os.environ.get("OPENROUTER_API_KEY"):
-            return "OpenRouter banter is not configured; optional generation skipped."
+    from services.ai_provider import blocker
+    from services.portal_bootstrap import profile_path
+
+    if profile_path("banter", background=True) is None:
+        return blocker("banter", background=True)
     return None
 
 

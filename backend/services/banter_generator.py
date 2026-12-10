@@ -381,12 +381,15 @@ REQUIRED TEMPLATE (Fill in the 'text' fields):
                     generated_count += 1
                 else:
                     print("⚠️ Banter response did not match the required party and speaker order.")
+                    return False
             else:
                 print("⚠️ Failed to parse LLM response as JSON or match regex.")
+                return False
         except ProviderError as e:
             print(f"⚠️ Configured banter generation unavailable: {e}")
             return False
         except Exception as e:
             print(f"❌ Error generating banter thread: {type(e).__name__}")
+            return False
 
     return generated_count == count

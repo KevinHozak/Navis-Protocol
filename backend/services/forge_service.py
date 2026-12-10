@@ -17,11 +17,6 @@ from contextlib import contextmanager
 from services.ai_provider import ProviderError
 
 
-def get_provider():
-    from services import ai_provider
-
-    return ai_provider.get_provider()
-
 
 FIELDS = (
     "name",
@@ -121,6 +116,9 @@ def proposal_path(root, proposal_id):
 
 
 async def submit(root, request, provider=None, *, transient=False):
+    if provider is None:
+        from services.ai_provider import blocker
+        raise ProviderError(blocker("forge"))
     kind = validate(request.get("entity_type"), request.get("name"))
     name, concept = request["name"], request.get("prompt")
     if not isinstance(concept, str) or not concept.strip() or len(concept) > 16000:
@@ -141,14 +139,14 @@ async def submit(root, request, provider=None, *, transient=False):
     except ValueError as exc:
         raise ForgeError(str(exc)) from None
     try:
-        text = await (provider or get_provider()).generate(
+        text = await provider.generate(
             prompt, system="Return only the requested JSON object."
         )
         try:
             blueprint = json.loads(text)
         except (ValueError, TypeError) as exc:
             raise ForgeError(
-                "The local model returned invalid JSON. Retry generation."
+                "Portal returned an invalid blueprint."
             ) from exc
         validate(kind, name, blueprint)
         record = {

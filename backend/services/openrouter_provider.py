@@ -1,7 +1,6 @@
 """Explicitly configured, disabled-by-default text generation. Never retries."""
 from __future__ import annotations
 
-import asyncio
 import json
 import math
 import os
@@ -11,37 +10,16 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-import aiohttp
 
-ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions'
 FEATURES = {'forge', 'banter', 'holocron', 'brief', 'polish', 'reid', 'neural_chat', 'warroom', 'general'}
-
-
-def diagnostics():
-    try:
-        _, config = _config()
-        enabled = []
-        for name in FEATURES:
-            try:
-                _route(config, name, False)
-                enabled.append(name)
-            except OpenRouterError:
-                pass
-        return {'provider': 'openrouter', 'configured_features': sorted(enabled),
-                'key_available': bool(os.environ.get('OPENROUTER_API_KEY')),
-                'background_enabled': config.get('allow_background') is True,
-                'enabled': bool(enabled) and bool(os.environ.get('OPENROUTER_API_KEY'))}
-    except OpenRouterError:
-        return {'provider': 'openrouter', 'enabled': False, 'configured_features': [],
-                'key_available': bool(os.environ.get('OPENROUTER_API_KEY')), 'background_enabled': False}
 
 
 class OpenRouterError(RuntimeError):
     """Contains only safe, local diagnostics, never provider response bodies."""
 
 
-def _config():
-    raw = os.environ.get('NAVIS_OPENROUTER_CONFIG')
+def _config(path=None):
+    raw = path if path is not None else os.environ.get('NAVIS_OPENROUTER_CONFIG')
     if not raw:
         raise OpenRouterError('Cloud generation is disabled until OpenRouter is configured.')
     path = Path(raw)
@@ -140,69 +118,7 @@ def _finish(path, request_id, *, cost=None, state='unknown'):
 
 class OpenRouterProvider:
     async def check(self):
-        # Read-only configuration check: no remote probe, ledger mutation or paid call.
-        try:
-            _, config = _config()
-            return config.get('allow_vault_content') is True and bool(os.environ.get('OPENROUTER_API_KEY'))
-        except OpenRouterError:
-            return False
+        return False
 
-    async def generate(self, prompt, *, system=None, feature='general', background=False, **kwargs):
-        path, config = _config()
-        route = _route(config, feature, background)
-        key = os.environ.get('OPENROUTER_API_KEY')
-        if not key:
-            raise OpenRouterError('OpenRouter API key is unavailable in the server/native environment.')
-        if not isinstance(prompt, str) or not prompt.strip() or not isinstance(system or '', str):
-            raise OpenRouterError('Cloud text input is invalid.')
-        chars = len(prompt.encode('utf-8')) + len((system or '').encode('utf-8'))
-        if chars > route['max_input_chars']:
-            raise OpenRouterError('Cloud text input exceeds the configured limit.')
-        messages = ([{'role': 'system', 'content': system}] if system else []) + [{'role': 'user', 'content': prompt}]
-        payload = {'model': route['model'], 'messages': messages, 'max_tokens': route['max_output_tokens'], 'stream': False,
-                   'provider': {'only': [route['provider']], 'allow_fallbacks': False, 'require_parameters': True, 'data_collection': 'deny'},
-                   'plugins': []}
-        request_id, reserve = _reserve(path, config, route, feature, chars)
-        try:
-            timeout = aiohttp.ClientTimeout(total=route['timeout_seconds'])
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.post(ENDPOINT, json=payload, headers={'Authorization': f'Bearer {key}'}, allow_redirects=False) as response:
-                    # Any attempted send retains its reservation unless a valid cost arrives.
-                    if response.status != 200:
-                        raise OpenRouterError(f'OpenRouter returned HTTP {response.status}; cost requires review before retrying.')
-                    raw = await response.content.read(262145)
-                    if len(raw) > 262144:
-                        raise ValueError()
-                    data = json.loads(raw)
-            usage = data.get('usage', {})
-            cost = usage.get('cost')
-            _number(cost, 0, 100000)
-            if any(isinstance(usage.get(n), bool) or not isinstance(usage.get(n), int) or usage[n] < 0 for n in ('prompt_tokens', 'completion_tokens')):
-                raise ValueError()
-            if usage['completion_tokens'] > route['max_output_tokens']:
-                raise ValueError()
-            if cost > reserve:
-                _finish(path, request_id, cost=cost)
-                raise OpenRouterError('Provider cost exceeded its reservation; cloud generation is locked pending review.')
-            if data.get('model') != route['model']:
-                raise OpenRouterError('Provider returned a different model; review the request before retrying.')
-            choice = data['choices'][0]
-            text = choice['message']['content']
-            if choice.get('finish_reason') != 'stop' or not isinstance(text, str) or not text.strip() or key in text or choice['message'].get('tool_calls'):
-                raise ValueError()
-            _finish(path, request_id, cost=cost, state='settled')
-            return text.strip()
-        except OpenRouterError:
-            _mark_unknown(path, request_id)
-            raise
-        except (Exception, asyncio.CancelledError):
-            _mark_unknown(path, request_id)
-            raise OpenRouterError('Cloud response was unavailable, incomplete or had unknown usage. Reconcile the reservation before retrying.') from None
-
-
-def _mark_unknown(path, request_id):
-    conn = _db(path)
-    try:
-        conn.execute("UPDATE requests SET state='unknown' WHERE id=? AND state='reserved'", (request_id,))
-    finally:
-        conn.close()
+    async def generate(self, prompt, *, system=None, feature="general", **kwargs):
+        raise OpenRouterError("Direct OpenRouter generation is disabled. Use an approved Portal workflow.")

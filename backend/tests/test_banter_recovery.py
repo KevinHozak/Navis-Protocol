@@ -63,7 +63,7 @@ def test_banter_accepts_bom_status_and_uses_local_generation_failure(tmp_path, m
         assert False, "local generator failure must remain visible"
     except HTTPException as error:
         assert error.status_code == 503
-        assert "configured provider" in error.detail
+        assert "Portal has no approved Navis-Protocol grant for banter" in error.detail
         assert "provider fallback" in error.detail
     assert status_path.read_bytes().startswith(b"\xef\xbb\xbf")
 

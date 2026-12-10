@@ -4,7 +4,7 @@ import os
 import sys
 from urllib.parse import parse_qs
 from fastapi import HTTPException
-from services.ai_provider import ProviderError
+from services.ai_provider import ProviderError, blocker
 from services.actionable_brief import generate, save
 
 try:
@@ -12,7 +12,7 @@ try:
     raw_path, body = request.get("path"), request.get("body", {})
     path, _, query = raw_path.partition('?')
     if path == "/api/ai/text/status":
-        from services.openrouter_provider import diagnostics
+        from services.ai_provider import diagnostics
         result = diagnostics()
     elif path == "/api/journal/brief/generate":
         result = generate(body)
@@ -27,7 +27,7 @@ try:
         with contextlib.redirect_stdout(io.StringIO()):
             generated = generate_squad_banter(count=int(parse_qs(query).get('count', ['1'])[0]))
         if not generated:
-            raise ProviderError("Banter was not generated. Review configured provider, budget and squad state before retrying.")
+            raise ProviderError(blocker("banter"))
         result = {"status": "success", "message": "Generated requested squad banter."}
     elif path == "/api/journal/brief/save":
         result = save(os.environ["NAVIS_ROOT"], body)
