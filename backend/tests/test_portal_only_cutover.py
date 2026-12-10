@@ -64,6 +64,20 @@ def test_forge_requires_exact_committed_protocol_route(monkeypatch, change, expe
         assert portal_bootstrap.forge_route_blocker(stale) == "PORTAL_FORGE_COMMITMENT_CHANGED"
 
 
+def test_dedicated_banter_profile_is_manual_only(monkeypatch, tmp_path):
+    manual = tmp_path / "banter.json"
+    monkeypatch.setenv("NAVIS_BANTER_PORTAL_PROFILE", str(manual))
+    monkeypatch.setenv("NAVIS_PORTAL_ENABLED", "1")
+    monkeypatch.setenv("NAVIS_PORTAL_TEXT_PROFILES", str(tmp_path))
+    assert portal_bootstrap.profile_path("banter") == manual
+    assert portal_bootstrap.profile_path("banter", background=True) is None
+    deepseek, parasail = portal_bootstrap.DEEPSEEK_ROUTE
+    assert portal_bootstrap.route_blocker(
+        {"canonical_model_id": deepseek, "endpoint_tag": parasail, "host_mode": "protocol-banter"},
+        "navis-protocol-banter-background",
+    ) == "PORTAL_KIMI_ROUTE_REQUIRED"
+
+
 @pytest.mark.parametrize(("feature", "background", "outcome"), [
     ("banter", True, "settled"),
     ("brief", False, "settled"),

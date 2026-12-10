@@ -18,6 +18,7 @@ DEEPSEEK_ROUTE = ("deepseek/deepseek-v4.1-flash-20260910", "parasail/fp8")
 
 # Separate roots keep releases, credentials, policies and ledgers isolated.
 DEDICATED_TEXT_ROOTS = {
+    "banter": "NavisProtocol-Banter-Portal",
     "neural_chat": "NavisProtocol-Portal",
     "warroom": "NavisProtocol-WarRoom-Portal",
     "reid": "NavisProtocol-Reid-Portal",
@@ -101,7 +102,7 @@ def route_blocker(profile, app_id, *, data_class="private_text"):
     """Validate the selected workflow route without selecting an alternate."""
     selected = profile.get("canonical_model_id"), profile.get("endpoint_tag")
     workflow = app_id.removeprefix("navis-protocol-")
-    dedicated_deepseek = workflow in {"warroom", "reid"} and profile.get("host_mode") == f"protocol-{workflow}"
+    dedicated_deepseek = workflow in {"banter", "warroom", "reid"} and profile.get("host_mode") == f"protocol-{workflow}"
     if dedicated_deepseek:
         allowed = (DEEPSEEK_ROUTE,)
         pin_error = "PORTAL_DEEPSEEK_ROUTE_UNAPPROVED"
@@ -152,6 +153,8 @@ def invoke(profile_path,prompt,system,operation_id,cancel,vault_root,expected_ho
 
 
 def profile_path(feature, *, background=False):
+    if background and feature == "banter" and _dedicated_profile_selection(feature, False):
+        return None
     if configured := _dedicated_profile_selection(feature, background):
         path = Path(configured)
         if not path.is_absolute() or path.name != f"{feature}.json":
