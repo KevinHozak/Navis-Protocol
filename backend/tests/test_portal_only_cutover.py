@@ -96,6 +96,8 @@ def test_dedicated_banter_profile_is_manual_only(monkeypatch, tmp_path):
     ("neural_chat", False, "deepseek_budget_mismatch"),
     ("brief", False, "deepseek_outside_scope"),
     ("polish", False, "settled"),
+    ("polish", False, "deepseek_dedicated"),
+    ("polish", False, "deepseek_outside_scope"),
     ("reid", False, "settled"),
     ("warroom", False, "settled"),
     ("warroom", False, "deepseek_dedicated"),
@@ -237,6 +239,11 @@ def test_workflow_dispatch_uses_scoped_portal_and_keeps_budget(tmp_path, monkeyp
                 raise ai_provider.ProviderError(error.detail) from None
         return asyncio.run(ai_provider.get_provider().generate(
             "Synthetic prompt", feature=feature, background=background))
+
+    if feature == "polish" and outcome == "deepseek_dedicated":
+        with pytest.raises(ai_provider.ProviderError, match="draft and editing instructions exceed the 400-byte limit"):
+            asyncio.run(ai_provider.get_provider().generate("🌿" * 101, feature="polish"))
+        assert calls == [] and not budget.with_suffix(".usage.sqlite3").exists()
 
     if outcome in {"settled", "desktop", "deepseek", "deepseek_dedicated"}:
         assert generate() == "Fixture result"
