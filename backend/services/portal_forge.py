@@ -30,7 +30,7 @@ async def submit(root,request,*,expected_host_generation=None):
         raise PortalFeatureError("PORTAL_OPERATION_REQUIRED",400)
     profile_path=os.environ.get("NAVIS_PORTAL_PROFILE")
     if not profile_path:
-        raise PortalFeatureError("PORTAL_PROFILE_UNAVAILABLE")
+        raise PortalFeatureError("PORTAL_PROTOCOL_FORGE_PROFILE_REQUIRED")
     # Preserve the existing Forge online/privacy opt-ins, but never reserve or
     # write Google's usage ledger or inherit its provider key/pricing/grants.
     from services.online_ai import _read_config

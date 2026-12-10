@@ -246,7 +246,7 @@ class ConversationServiceTests(unittest.TestCase):
 
     def test_cli_subprocess_dispatch_provider_unavailable_returns_503(self):
         backend_dir = Path(__file__).resolve().parents[1]
-        # Point Ollama to an unreachable port to guarantee failure
+        # Isolate the unavailable-provider fixture from installed Portal profiles.
         proc = subprocess.run(
             [sys.executable, "-m", "services.conversation_service", "reid_chat"],
             input=json.dumps({"message": "Hello"}),
@@ -256,8 +256,8 @@ class ConversationServiceTests(unittest.TestCase):
             env={
                 **os.environ,
                 "NAVIS_ROOT": str(self.root),
-                "NAVIS_OLLAMA_URL": "http://127.0.0.1:54321",
-                "NAVIS_OLLAMA_TIMEOUT": "1",
+                "NAVIS_PORTAL_ENABLED": "0",
+                "NAVIS_REID_PORTAL_PROFILE": "",
             }
         )
         self.assertEqual(proc.returncode, 0)
@@ -265,7 +265,7 @@ class ConversationServiceTests(unittest.TestCase):
         self.assertEqual(data["http_status"], 503)
         self.assertEqual(data["body"]["status"], "unavailable")
         self.assertEqual(data["body"]["code"], "native_dependency_unavailable")
-        self.assertIn("Local Ollama is unavailable", data["body"]["detail"])
+        self.assertIn("Portal has no approved", data["body"]["detail"])
         self.assertNotIn("API_KEY", proc.stdout)
 
 

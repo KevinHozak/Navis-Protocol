@@ -128,15 +128,13 @@ def test_optional_banter_skip_allows_final_cache_refresh(root, monkeypatch):
     assert result["steps"][-1]["status"] == "completed"
 
 
-@pytest.mark.parametrize("configured,key,provider,skip", [
-    ("", "", "openrouter", True), ("config", "", "openrouter", True),
-    ("", "key", "openrouter", True), ("config", "key", "openrouter", False),
-    ("", "", "ollama", False),
+@pytest.mark.parametrize(("enabled", "configured", "skip"), [
+    ("0", True, True), ("1", False, True), ("1", True, False),
 ])
-def test_banter_skip_is_limited_to_unconfigured_cloud(monkeypatch, configured, key, provider, skip):
-    monkeypatch.setenv("NAVIS_AI_PROVIDER", provider)
-    monkeypatch.setenv("NAVIS_OPENROUTER_CONFIG", configured)
-    monkeypatch.setenv("OPENROUTER_API_KEY", key)
+def test_rollover_banter_requires_portal_profile_location(monkeypatch, tmp_path, enabled, configured, skip):
+    monkeypatch.setenv("NAVIS_PORTAL_ENABLED", enabled)
+    monkeypatch.setenv("NAVIS_PORTAL_TEXT_PROFILES", str(tmp_path) if configured else "")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "unused-fixture-key")
     assert bool(sync_engine._banter_skip_reason()) is skip
 
 

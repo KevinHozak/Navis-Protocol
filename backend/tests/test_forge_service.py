@@ -224,13 +224,14 @@ class ForgeTests(unittest.TestCase):
         }
         exec(compile(module, "main.py", "exec"), ns)
         client = TestClient(ns["app"])
-        with patch.object(forge, "get_provider", return_value=Provider()):
-            preview = client.post(
-                "/api/forge/submit",
-                json={"entity_type": "companion", "name": "Aster", "prompt": "concept"},
-            )
-        self.assertEqual(preview.status_code, 200)
-        p = preview.json()
+        preview = client.post(
+            "/api/forge/submit",
+            json={"entity_type": "companion", "name": "Aster", "prompt": "concept"},
+        )
+        self.assertEqual(preview.status_code, 503)
+        # The explicit Portal preview path is covered in test_portal_forge.py.
+        # Generate a proposal with the injected fixture to exercise web approval.
+        p = self.preview()
         self.assertEqual(
             client.post(
                 "/api/forge/approve",

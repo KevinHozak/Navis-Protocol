@@ -284,17 +284,13 @@ def test_wtd_in_flight_telemetry(tmp_path):
     assert "active" in statuses or "concluded" in statuses
 
 
-def test_synthesize_ollama_debrief_fallback(monkeypatch):
-    """Verify Ollama debrief falls back gracefully to rule-based debrief when provider is offline."""
+def test_synthesize_debrief_fails_closed(monkeypatch):
+    """Verify blocked AI debriefs leave the deterministic report intact."""
     from services.holocron_engine import synthesize_ollama_debrief
     from services import ai_provider
     import asyncio
 
-    class OfflineOllama:
-        async def check(self):
-            return False
-
-    monkeypatch.setattr(ai_provider, "OllamaProvider", OfflineOllama)
+    monkeypatch.setenv("NAVIS_PORTAL_ENABLED", "0")
 
     payload = {
         "week_id": "2026-W40",
@@ -316,24 +312,24 @@ def test_synthesize_ollama_debrief_fallback(monkeypatch):
         "squad_mvp": {"name": "Lyra", "deployments": 5}
     }
 
-    debrief, source = asyncio.run(synthesize_ollama_debrief(payload))
-    assert debrief == "Deterministic rule-based debrief fallback."
-    assert source == "rule_based_fallback"
+    with pytest.raises(ai_provider.ProviderError, match="Portal has no approved"):
+        asyncio.run(synthesize_ollama_debrief(payload))
+    assert payload["tactical_debrief"] == "Deterministic rule-based debrief fallback."
 
 
-def test_synthesize_ollama_debrief_success(monkeypatch):
-    """Verify Ollama debrief returns AI text when Ollama is available."""
+def test_synthesize_portal_debrief_success(monkeypatch):
+    """Verify Ollama debrief returns AI text when Portal is available."""
     from services.holocron_engine import synthesize_ollama_debrief
     from services import ai_provider
     import asyncio
 
-    class MockOllama:
+    class MockPortal:
         async def check(self):
             return True
         async def generate(self, prompt, system=None, feature="holocron"):
             return "Exceptional kinetic momentum maintained throughout Cycle 2026-W40. Defenses remain impenetrable."
 
-    monkeypatch.setattr(ai_provider, "OllamaProvider", MockOllama)
+    monkeypatch.setattr(ai_provider, "get_provider", MockPortal)
 
     payload = {
         "week_id": "2026-W40",
@@ -351,7 +347,7 @@ def test_synthesize_ollama_debrief_success(monkeypatch):
 
     debrief, source = asyncio.run(synthesize_ollama_debrief(payload))
     assert "Exceptional kinetic momentum" in debrief
-    assert source == "ollama"
+    assert source == "portal"
 
 
 def test_clean_debrief_output_edge_cases():
@@ -381,8 +377,8 @@ def test_clean_debrief_output_edge_cases():
     assert clean_debrief_output(raw_obj) == "Tactical discipline maintained at peak telemetry."
 
 
-def test_synthesize_ollama_debrief_malformed_output(monkeypatch):
-    """Verify synthesize_ollama_debrief properly cleans malformed Ollama outputs."""
+def test_synthesize_portal_debrief_cleans_wrapped_output(monkeypatch):
+    """Verify synthesize_ollama_debrief properly cleans wrapped Portal outputs."""
     from services.holocron_engine import synthesize_ollama_debrief
     from services import ai_provider
     import asyncio
@@ -394,13 +390,13 @@ def test_synthesize_ollama_debrief_malformed_output(monkeypatch):
     ]
 
     for raw in malformed_responses:
-        class MockOllama:
+        class MockPortal:
             async def check(self):
                 return True
             async def generate(self, prompt, system=None, feature="holocron"):
                 return raw
 
-        monkeypatch.setattr(ai_provider, "OllamaProvider", MockOllama)
+        monkeypatch.setattr(ai_provider, "get_provider", MockPortal)
 
         payload = {
             "week_id": "2026-W40",
@@ -410,7 +406,7 @@ def test_synthesize_ollama_debrief_malformed_output(monkeypatch):
         }
 
         debrief, source = asyncio.run(synthesize_ollama_debrief(payload))
-        assert source == "ollama"
+        assert source == "portal"
         assert "```" not in debrief
         assert "#" not in debrief
         assert '"' not in debrief
@@ -426,13 +422,7 @@ def test_api_current_and_ai_debrief(monkeypatch, tmp_path):
     (vault / "Journal").mkdir(exist_ok=True)
     monkeypatch.setattr("main.NAVIS_ROOT", str(vault))
 
-    from services import ai_provider
-
-    class OfflineOllama:
-        async def check(self):
-            return False
-
-    monkeypatch.setattr(ai_provider, "OllamaProvider", OfflineOllama)
+    monkeypatch.setenv("NAVIS_PORTAL_ENABLED", "0")
 
     client = TestClient(app)
 
@@ -446,11 +436,11 @@ def test_api_current_and_ai_debrief(monkeypatch, tmp_path):
     # 2. Test /api/holocron/weekly/{week_id}/debrief/ai
     week_id = data["week_id"]
     res_ai = client.post(f"/api/holocron/weekly/{week_id}/debrief/ai")
-    assert res_ai.status_code == 200
-    ai_data = res_ai.json()
-    assert ai_data["week_id"] == week_id
-    assert "tactical_debrief" in ai_data
-    assert ai_data["debrief_source"] == "rule_based_fallback"
+    assert res_ai.status_code == 503
+    assert "Portal has no approved" in res_ai.json()["detail"]
+    cached = client.get("/api/holocron/weekly/current").json()
+    assert cached["tactical_debrief"] == data["tactical_debrief"]
+    assert cached["debrief_source"] == data["debrief_source"]
 
 
 def test_native_holocron_adapter(monkeypatch, tmp_path):

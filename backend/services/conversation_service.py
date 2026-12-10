@@ -369,6 +369,54 @@ async def dispatch(
     raise ConversationError(f"Unsupported conversation action: {action}")
 
 
+async def dispatch_web_conversation(root, feature, request):
+    """Keep independently verified Portal releases out of the web worker's import cache."""
+    from services.portal_bootstrap import _dedicated_profile_selection
+
+    action = f"{feature}_chat"
+    if not _dedicated_profile_selection(feature, False):
+        return await dispatch(root, action, request)
+
+    payload = json.dumps(request, ensure_ascii=False).encode("utf-8")
+    if len(payload) > 65536:
+        raise ConversationError("Conversation request is too large.")
+    env = {**os.environ, "NAVIS_ROOT": str(root), "PYTHONIOENCODING": "utf-8"}
+    # Running from the same interpreter retains Portal's exact reviewed runtime check.
+    child = await asyncio.create_subprocess_exec(
+        sys.executable, "-B", "-m", "services.conversation_runtime", action,
+        cwd=Path(__file__).resolve().parents[1], env=env,
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        stdout, _ = await asyncio.wait_for(child.communicate(payload), timeout=100)
+    except (TimeoutError, asyncio.CancelledError) as error:
+        if child.returncode is None:
+            try:
+                child.kill()
+            except ProcessLookupError:
+                pass
+        await child.wait()
+        if isinstance(error, asyncio.CancelledError):
+            raise
+        raise ProviderError("Portal conversation timed out.") from None
+
+    try:
+        result = json.loads(stdout)
+    except (ValueError, UnicodeError):
+        result = None
+    if child.returncode == 0 and isinstance(result, dict):
+        status, body = result.get("http_status"), result.get("body")
+        if isinstance(body, dict):
+            if status == 200 and isinstance(body.get("response"), str):
+                return body
+            if status == 400 and isinstance(body.get("detail"), str):
+                raise ConversationError(body["detail"])
+            if status == 503 and isinstance(body.get("detail"), str):
+                raise ProviderError(body["detail"])
+    raise ProviderError("Portal conversation runtime is unavailable.")
+
+
 if __name__ == "__main__":
     try:
         raw_input = sys.stdin.read(65537)

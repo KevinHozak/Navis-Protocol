@@ -34,7 +34,6 @@ End If
 If objEnv("NAVIS_ROOT") = "" Then
     objEnv("NAVIS_ROOT") = "G:\My Drive\Navis-Vault"
 End If
-objEnv("GEMINI_API_KEY") = objEnv("GEMINI_API_KEY")
 
 backendCmd = """" & pythonExe & """ -m uvicorn main:app --host 127.0.0.1 --port 8000"
 frontendCmd = "cmd.exe /c npm run dev"

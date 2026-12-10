@@ -436,7 +436,7 @@ pub fn start_sync_operation(
             .arg(&operation2)
             .current_dir(&backend)
             .env_clear();
-        for key in ["PATH", "SystemRoot", "TEMP", "TMP", "NAVIS_AI_PROVIDER", "NAVIS_OPENROUTER_CONFIG", "OPENROUTER_API_KEY"] {
+        for key in ["PATH", "SystemRoot", "TEMP", "TMP", "NAVIS_PORTAL_ENABLED", "NAVIS_PORTAL_TEXT_PROFILES", "NAVIS_OPENROUTER_CONFIG"] {
             if let Ok(value) = std::env::var(key) {
                 command.env(key, value);
             }

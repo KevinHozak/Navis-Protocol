@@ -807,7 +807,7 @@ async def polish_journal_entry(req: JournalEntryPolishRequest):
 
 @app.get("/api/ai/text/status")
 def text_provider_status():
-    from services.openrouter_provider import diagnostics
+    from services.ai_provider import diagnostics
     return diagnostics()
 
 
@@ -2874,11 +2874,8 @@ def trigger_banter_generation(count: int = 1):
             "status": "success",
             "message": "Squad banter is available.",
         }
-    else:
-        raise HTTPException(
-            status_code=503,
-            detail="Banter was not generated. Review configured provider, budget and squad state before retrying. No provider fallback was used.",
-        )
+    from services.ai_provider import blocker
+    raise HTTPException(status_code=503, detail=f"Banter was not generated. {blocker('banter')} No provider fallback was used.")
 
 
 @app.get("/api/neural/warroom/history")
@@ -2897,14 +2894,13 @@ async def clear_warroom_history():
 
 @app.post("/api/neural/warroom/chat")
 async def warroom_chat(req: WarRoomChatRequest):
-    # War Room includes recent journals and persona dossiers; it stays local-only.
-    from services.conversation_service import handle_warroom_chat, ConversationError
+    from services.conversation_service import dispatch_web_conversation, ConversationError
     from services.ai_provider import ProviderError
     from services.online_ai import OnlineAIError
     from fastapi.responses import PlainTextResponse
 
     try:
-        result = await handle_warroom_chat(NAVIS_ROOT, req.model_dump())
+        result = await dispatch_web_conversation(NAVIS_ROOT, "warroom", req.model_dump())
         return PlainTextResponse(result.get("response", ""))
     except (OnlineAIError, ProviderError) as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
@@ -3385,12 +3381,12 @@ class ReidChatRequest(BaseModel):
 
 @app.post("/api/reid/chat")
 async def reid_chat_endpoint(req: ReidChatRequest):
-    from services.conversation_service import handle_reid_chat, ConversationError
+    from services.conversation_service import dispatch_web_conversation, ConversationError
     from services.ai_provider import ProviderError
     from services.online_ai import OnlineAIError
 
     try:
-        return await handle_reid_chat(NAVIS_ROOT, req.model_dump())
+        return await dispatch_web_conversation(NAVIS_ROOT, "reid", req.model_dump())
     except (OnlineAIError, ProviderError) as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
     except ConversationError as error:
@@ -3534,6 +3530,7 @@ async def regenerate_weekly_holocron(week_id: str):
 
 @app.post("/api/holocron/weekly/{week_id}/debrief/ai")
 async def generate_holocron_ai_debrief(week_id: str):
+    from services.ai_provider import ProviderError
     from services.holocron_engine import build_weekly_holocron, synthesize_ollama_debrief
     try:
         holocron_data = build_weekly_holocron(NAVIS_ROOT, week_id=week_id)
@@ -3543,7 +3540,7 @@ async def generate_holocron_ai_debrief(week_id: str):
         debrief = share_safe(debrief)
         holocron_data["tactical_debrief"] = debrief
         holocron_data["debrief_source"] = source
-        holocron_data["evidence"]["interpretation"]["kind"] = "ai_interpretation" if source in {"ollama", "openrouter"} else "deterministic_summary"
+        holocron_data["evidence"]["interpretation"]["kind"] = "ai_interpretation" if source in {"ollama", "openrouter", "portal"} else "deterministic_summary"
         
         # Persist updated debrief in json artifact if it exists on disk
         artifact_path = os.path.join(NAVIS_ROOT, "Bridge", "Holocron", "Weekly", f"{week_id}.json")
@@ -3562,6 +3559,8 @@ async def generate_holocron_ai_debrief(week_id: str):
         }
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
+    except ProviderError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from None
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to generate AI tactical debrief for '{week_id}': {str(e)}")
 

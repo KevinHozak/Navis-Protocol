@@ -349,7 +349,7 @@ fn section(content: &str, heading: &str, fallback: &str) -> String {
 
 fn local_ollama_generate(prompt: &str) -> Result<String, String> {
     let _ = prompt;
-    Err("Legacy native generation is retired; use the configured Python provider route.".into())
+    Err("Portal has no approved Navis-Protocol grant for banter.".into())
 }
 
 fn generate_banter(root: &PathBuf, requested_count: usize) -> ApiResponse {
@@ -1647,19 +1647,16 @@ pub fn conversation_request(
         Err(_) => return Ok(unavailable("Conversation requires Python 3.11+. Set NAVIS_PYTHON to a supported interpreter with aiohttp installed, then restart Navis.")),
     };
     let mut command = crate::command::hidden_command(&runtime.to_string_lossy());
-    command.args(["-m", "services.conversation_runtime", action]).current_dir(backend).env_clear();
+    // Portal verifies the exact release inventory, including unexpected files.
+    command.args(["-B", "-m", "services.conversation_runtime", action]).current_dir(backend).env_clear();
     for key in [
         "PATH",
         "SystemRoot",
         "TEMP",
         "TMP",
-        "NAVIS_OLLAMA_URL",
-        "NAVIS_OLLAMA_MODEL",
-        "NAVIS_OLLAMA_TIMEOUT",
-        "NAVIS_AI_PROVIDER", "NAVIS_OPENROUTER_CONFIG", "OPENROUTER_API_KEY",
+        "NAVIS_PORTAL_ENABLED", "NAVIS_PORTAL_TEXT_PROFILES", "NAVIS_OPENROUTER_CONFIG",
+        "NAVIS_NEURAL_CHAT_PORTAL_PROFILE", "NAVIS_WARROOM_PORTAL_PROFILE", "NAVIS_REID_PORTAL_PROFILE",
         "NAVIS_REID_NOTE_FILES",
-        "GOOGLE_API_KEY",
-        "GEMINI_API_KEY",
     ] {
         if let Ok(value) = std::env::var(key) { command.env(key, value); }
     }

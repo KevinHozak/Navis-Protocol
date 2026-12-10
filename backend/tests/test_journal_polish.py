@@ -2,59 +2,28 @@ import asyncio
 import sys
 from pathlib import Path
 
-import aiohttp
 import pytest
 from fastapi import HTTPException
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import main
+from services import ai_provider
 
 
-class FakeResponse:
-    def __init__(self, suggestion, status=200, detail=""):
-        self.status = status
-        self.suggestion = suggestion
-        self.detail = detail
+def mock_portal(monkeypatch, suggestion):
+    calls = []
 
-    async def __aenter__(self):
-        return self
+    class Provider:
+        async def generate(self, prompt, *, feature):
+            calls.append((feature, prompt))
+            return suggestion
 
-    async def __aexit__(self, *args):
-        return None
-
-    async def json(self):
-        return {"response": self.suggestion}
-
-    async def text(self):
-        return self.detail
+    monkeypatch.setattr(ai_provider, "get_provider", Provider)
+    return calls
 
 
-class FakeSession:
-    def __init__(self, *, timeout, suggestion, status=200, detail=""):
-        self.timeout = timeout
-        self.response = FakeResponse(suggestion, status, detail)
-        self.request = None
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *args):
-        return None
-
-    def post(self, url, *, json):
-        self.request = {"url": url, "payload": json}
-        return self.response
-
-
-def test_polish_uses_local_ollama_and_preserves_checklist_state(monkeypatch):
-    sessions = []
-
-    def make_session(**kwargs):
-        session = FakeSession(**kwargs, suggestion="- [ ] I may finish this tomorrow.")
-        sessions.append(session)
-        return session
-
-    monkeypatch.setattr(aiohttp, "ClientSession", make_session)
+def test_polish_uses_portal_and_preserves_checklist_state(monkeypatch):
+    calls = mock_portal(monkeypatch, "- [ ] I may finish this tomorrow.")
     result = asyncio.run(
         main.polish_journal_entry(
             main.JournalEntryPolishRequest(
@@ -64,22 +33,15 @@ def test_polish_uses_local_ollama_and_preserves_checklist_state(monkeypatch):
     )
 
     assert result["suggestion"] == "- [ ] 🏠 I may finish this tomorrow"
-    request = sessions[0].request
-    assert request["url"] == "http://localhost:11434/api/generate"
-    assert request["payload"]["model"] == "Kimiko-20B:latest"
-    assert request["payload"]["stream"] is False
-    assert "- [ ] I might finish this tomorrow." in request["payload"]["prompt"]
-    assert "Correct obvious spelling mistakes" in request["payload"]["prompt"]
-    assert "Section: The Domestic Breach" in request["payload"]["prompt"]
-    assert "gemini" not in request["url"].lower()
+    (feature, prompt), = calls
+    assert feature == "polish"
+    assert "- [ ] I might finish this tomorrow." in prompt
+    assert "Correct obvious spelling mistakes" in prompt
+    assert "Section: The Domestic Breach" in prompt
 
 
 def test_polish_rejects_suggestions_that_change_checklist_state(monkeypatch):
-    monkeypatch.setattr(
-        aiohttp,
-        "ClientSession",
-        lambda **kwargs: FakeSession(**kwargs, suggestion="- [x] Completed it."),
-    )
+    mock_portal(monkeypatch, "- [x] Completed it.")
 
     with pytest.raises(HTTPException) as error:
         asyncio.run(
@@ -93,14 +55,7 @@ def test_polish_rejects_suggestions_that_change_checklist_state(monkeypatch):
 
 
 def test_polish_rejects_conversational_fallback_without_replacing_draft(monkeypatch):
-    monkeypatch.setattr(
-        aiohttp,
-        "ClientSession",
-        lambda **kwargs: FakeSession(
-            **kwargs,
-            suggestion="I'm sorry, but I don't understand your response. Please rephrase your message.",
-        ),
-    )
+    mock_portal(monkeypatch, "I'm sorry, but I don't understand your response. Please rephrase your message.")
 
     with pytest.raises(HTTPException) as error:
         asyncio.run(
@@ -129,7 +84,7 @@ def test_polish_formats_capitalization_period_and_section_emoji():
     assert checklist_result == "- [ ] 🧪 I will test this"
 
 
-def test_polish_rejects_empty_draft_without_calling_ollama():
+def test_polish_rejects_empty_draft_without_calling_portal():
     with pytest.raises(HTTPException) as error:
         asyncio.run(main.polish_journal_entry(main.JournalEntryPolishRequest(entry="  ")))
 
