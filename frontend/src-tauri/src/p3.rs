@@ -74,6 +74,7 @@ fn python_mutation(backend: &std::path::Path, path: &str, body: Option<Value>, s
     for key in [
         "PATH", "SystemRoot", "TEMP", "TMP", "NAVIS_PORTAL_ENABLED", "NAVIS_PORTAL_TEXT_PROFILES",
         "NAVIS_OPENROUTER_CONFIG", "NAVIS_BANTER_PORTAL_PROFILE", "NAVIS_POLISH_PORTAL_PROFILE",
+        "NAVIS_BRIEF_PORTAL_PROFILE",
     ] {
         if let Ok(value) = std::env::var(key) {
             command.env(key, value);
