@@ -22,20 +22,21 @@ def mock_portal(monkeypatch, suggestion):
     return calls
 
 
-def test_polish_uses_portal_and_preserves_checklist_state(monkeypatch):
-    calls = mock_portal(monkeypatch, "- [ ] I may finish this tomorrow.")
+@pytest.mark.parametrize("mark", [" ", "x"])
+def test_polish_uses_portal_and_preserves_checklist_state(monkeypatch, mark):
+    calls = mock_portal(monkeypatch, f"- [{mark}] i may finish this tomorrow.")
     result = asyncio.run(
         main.polish_journal_entry(
             main.JournalEntryPolishRequest(
-                entry="- [ ] I might finish this tomorrow.", section="domestic"
+                entry=f"- [{mark}] I might finish this tomorrow.", section="domestic"
             )
         )
     )
 
-    assert result["suggestion"] == "- [ ] 🏠 I may finish this tomorrow"
+    assert result["suggestion"] == f"- [{mark}] 🏠 I may finish this tomorrow"
     (feature, prompt), = calls
     assert feature == "polish"
-    assert "- [ ] I might finish this tomorrow." in prompt
+    assert f"- [{mark}] I might finish this tomorrow." in prompt
     assert "Correct obvious spelling mistakes" in prompt
     assert "Section: The Domestic Breach" in prompt
 

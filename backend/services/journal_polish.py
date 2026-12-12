@@ -37,11 +37,6 @@ def format_polished_journal_entry(suggestion: str, entry: str, section: str) -> 
     suggestion = re.sub(r"(?i)^(?:edited|polished)(?: journal)? entry:\s*", "", suggestion)
     suggestion = re.sub(r"\.+\s*$", "", suggestion).rstrip()
 
-    first_letter = re.search(r"[^\W\d_]", suggestion, flags=re.UNICODE)
-    if first_letter:
-        start, end = first_letter.span()
-        suggestion = suggestion[:start] + suggestion[start:end].upper() + suggestion[end:]
-
     emoji_pattern = r"^[\U0001F000-\U0001FAFF\u2600-\u27BF]\ufe0f?\s+"
     leading_emoji = re.match(emoji_pattern, suggestion)
     if leading_emoji:
@@ -52,13 +47,18 @@ def format_polished_journal_entry(suggestion: str, entry: str, section: str) -> 
         content = suggestion
 
     checklist_prefix = re.match(r"^([ \t]*[-*+][ \t]*\[[ xX/]\][ \t]*)", content)
+    body_start = checklist_prefix.end() if checklist_prefix else 0
+    first_letter = re.compile(r"[^\W\d_]").search(content, body_start)
+    if first_letter:
+        start, end = first_letter.span()
+        content = content[:start] + content[start:end].upper() + content[end:]
     if checklist_prefix:
-        body = content[checklist_prefix.end() :].lstrip()
+        body = content[body_start:].lstrip()
         body_emoji = re.match(emoji_pattern, body)
         if body_emoji:
             emoji = body_emoji.group(0).strip()
             body = body[body_emoji.end() :]
-        return f"{content[:checklist_prefix.end()]}{emoji} {body}"
+        return f"{content[:body_start]}{emoji} {body}"
 
     return f"{emoji} {content}"
 
