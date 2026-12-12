@@ -19,6 +19,7 @@ DEEPSEEK_ROUTE = ("deepseek/deepseek-v4.1-flash-20260910", "parasail/fp8")
 # Separate roots keep releases, credentials, policies and ledgers isolated.
 DEDICATED_TEXT_ROOTS = {
     "banter": "NavisProtocol-Banter-Portal",
+    "brief": "NavisProtocol-Brief-Portal",
     "neural_chat": "NavisProtocol-Portal",
     "polish": "NavisProtocol-Polish-Portal",
     "warroom": "NavisProtocol-WarRoom-Portal",
@@ -103,7 +104,7 @@ def route_blocker(profile, app_id, *, data_class="private_text"):
     """Validate the selected workflow route without selecting an alternate."""
     selected = profile.get("canonical_model_id"), profile.get("endpoint_tag")
     workflow = app_id.removeprefix("navis-protocol-")
-    dedicated_deepseek = workflow in {"banter", "polish", "warroom", "reid"} and profile.get("host_mode") == f"protocol-{workflow}"
+    dedicated_deepseek = workflow in {"banter", "brief", "polish", "warroom", "reid"} and profile.get("host_mode") == f"protocol-{workflow}"
     if dedicated_deepseek:
         allowed = (DEEPSEEK_ROUTE,)
         pin_error = "PORTAL_DEEPSEEK_ROUTE_UNAPPROVED"
@@ -231,8 +232,13 @@ def _generate(path, feature, prompt, system, background, cancel):
         raise ProviderError("Portal text input is invalid.")
     size = len((prompt + system).encode("utf-8"))
     if size > limits["max_input_chars"]:
+        limit = limits["max_input_chars"]
+        if feature == "brief":
+            raise ProviderError(
+                f"The numbered note and brief instructions exceed the {limit:,}-byte limit for Actionable Brief. "
+                "Shorten the note and try again."
+            )
         if feature == "polish":
-            limit = limits["max_input_chars"]
             raise ProviderError(
                 f"The draft and editing instructions exceed the {limit:,}-byte limit for journal polish. "
                 "Shorten the draft and try again."
