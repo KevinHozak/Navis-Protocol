@@ -28,7 +28,8 @@ async def submit(root,request,*,expected_host_generation=None):
     operation=request.get("operation_id")
     if not isinstance(operation,str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}",operation):
         raise PortalFeatureError("PORTAL_OPERATION_REQUIRED",400)
-    profile_path=os.environ.get("NAVIS_PORTAL_PROFILE")
+    dedicated_path = os.environ.get("NAVIS_FORGE_PORTAL_PROFILE")
+    profile_path = dedicated_path if dedicated_path is not None else os.environ.get("NAVIS_PORTAL_PROFILE")
     if not profile_path:
         raise PortalFeatureError("PORTAL_PROTOCOL_FORGE_PROFILE_REQUIRED")
     # Preserve the existing Forge online/privacy opt-ins, but never reserve or
@@ -47,13 +48,14 @@ async def submit(root,request,*,expected_host_generation=None):
             def call():
                 try:
                     from services.portal_bootstrap import invoke
+                    kwargs = {"require_dedicated": True} if dedicated_path is not None else {}
                     generation=expected_host_generation
                     if generation is None:
                         from services.portal_bootstrap import status_generation
-                        try:generation=status_generation(profile_path)
+                        try:generation=status_generation(profile_path, **kwargs)
                         except Exception:
                             return {"complete":False,"receipt":{"provider":"portal","feature":"forge","code":"PORTAL_HOST_MANUAL_START_REQUIRED","billing_state":"not_sent","cost_usd":None}}
-                    return invoke(profile_path,prompt,system or "",operation,cancel,str(root),generation)
+                    return invoke(profile_path,prompt,system or "",operation,cancel,str(root),generation,**kwargs)
                 except Exception:
                     return {"complete":False,"receipt":{"provider":"portal","feature":"forge","code":"PORTAL_UNAVAILABLE_OR_INVALID_PROFILE","billing_state":"unknown","cost_usd":None}}
                 finally:_SLOTS.release()

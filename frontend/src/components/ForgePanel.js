@@ -22,10 +22,14 @@ export default function ForgePanel({ initialType = 'Companion' }) {
   const [result, setResult] = useState(null);
   const [activeJob, setActiveJob] = useState(null);
   const [hostStatus, setHostStatus] = useState(null);
+  const [desktopRoute, setDesktopRoute] = useState(null);
   const activePortalOperation = useRef(null);
   const isTopLevel = () => typeof window !== 'undefined' && window.top === window.self;
 
   useEffect(() => {
+    if (isTauriRuntime() && isTopLevel()) {
+      invokeNative('portal_forge_route').then(setDesktopRoute).catch(() => setDesktopRoute(null));
+    }
     const cancelOnNavigation = () => {
       const operationId=activePortalOperation.current;
       if (operationId && isTauriRuntime() && isTopLevel()) invokeNative('cancel_portal_forge',{operationId}).catch(()=>{});
@@ -39,12 +43,13 @@ export default function ForgePanel({ initialType = 'Companion' }) {
     try {
       const status = await invokeNative('portal_host_status');
       setHostStatus(`${status.state}: ${status.readiness?.code || 'not ready'}`);
-    } catch { setHostStatus('Shared Portal host status is unavailable.'); }
+    } catch { setHostStatus('Forge Portal host status is unavailable.'); }
   };
 
   const submitForge = async () => {
     if (!name || !prompt || (!portalOptIn || !externalTextConsent)) return;
     if (isTauriRuntime() && !isTopLevel()) { setResult('Portal Forge is unavailable inside an embedded frame.'); return; }
+    if (isTauriRuntime() && !desktopRoute) return;
     setLoading(true);
     setResult(null);
     setBlueprint(null);
@@ -148,7 +153,7 @@ export default function ForgePanel({ initialType = 'Companion' }) {
             />
           </div>
           <div className="space-y-2 rounded border border-amber-500/30 bg-amber-950/20 p-3 text-sm">
-            <p>Kimi K3.1 Pro via Navis-Portal</p>
+            <p>{isTauriRuntime() ? desktopRoute || 'Forge route unavailable' : 'Configured Forge route'} via Navis-Portal</p>
             {isTauriRuntime() ? <button type="button" onClick={checkPortalHost} className="rounded border border-amber-400/40 px-2 py-1">Check host status</button> : <p className="text-amber-200">Browser requests attach read-only to a running registered host. If it is stopped, start it manually or use Navis desktop.</p>}
             {hostStatus && <p role="status">{hostStatus}</p>}
             <label className="flex gap-2"><input type="checkbox" checked={portalOptIn} disabled={loading} onChange={(event) => setPortalOptIn(event.target.checked)} /> Use Portal for this request.</label>
@@ -157,7 +162,7 @@ export default function ForgePanel({ initialType = 'Companion' }) {
             {loading && isTauriRuntime() && <button type="button" onClick={cancelPortalForge} className="rounded border border-red-400/40 px-2 py-1">Cancel Portal request</button>}
           </div>
           <button 
-            onClick={submitForge} disabled={loading || !name || !prompt || (!portalOptIn || !externalTextConsent)}
+            onClick={submitForge} disabled={loading || !name || !prompt || !portalOptIn || !externalTextConsent || (isTauriRuntime() && !desktopRoute)}
             className="w-full py-2 bg-orange-600 hover:bg-orange-500 disabled:bg-slate-700 text-white font-bold rounded flex justify-center items-center"
           >
             {loading ? 'Blueprinting...' : 'Generate Blueprint'}

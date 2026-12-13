@@ -15,6 +15,8 @@ from services.portal_private_files import verify_private_path
 
 NEURAL_CHAT_APP = "navis-protocol-neural-chat"
 DEEPSEEK_ROUTE = ("deepseek/deepseek-v4.1-flash-20260910", "parasail/fp8")
+FORGE_APP = "navis-protocol-forge"
+FORGE_HOST_MODE = "protocol-forge"
 
 # Separate roots keep releases, credentials, policies and ledgers isolated.
 DEDICATED_TEXT_ROOTS = {
@@ -81,19 +83,22 @@ def _load_adapter(profile_path):
     return profile,root,adapter
 
 
-def status_generation(profile_path):
-    """Status-only attach for configured shared-host profiles; never starts a host."""
+def status_generation(profile_path, *, require_dedicated=False):
+    """Status-only attach to the selected Forge host."""
     profile,root,_=_load_adapter(profile_path)
+    if require_dedicated and profile.get("host_mode") != FORGE_HOST_MODE:
+        raise ValueError("Dedicated Forge Portal profile required.")
     if profile.get("schema_version")==1:return None
-    if profile.get("schema_version")!=2 or profile.get("host_mode")!="shared":raise ValueError()
+    if profile.get("schema_version")!=2 or profile.get("host_mode") not in {"shared", FORGE_HOST_MODE}:raise ValueError()
     if Path(profile["portal_release_root"]).resolve()!=root.resolve():raise ValueError()
+    host_args = forge_host_args(profile, profile_path)
     host_profile=importlib.import_module("portal_gateway.host_profile")
     background_host=importlib.import_module("portal_gateway.background_host")
-    with host_profile.reviewed() as host_doc:
+    with host_profile.reviewed(**host_args) as host_doc:
         if (Path(host_doc["state"]).resolve()!=Path(profile["portal_state"]).resolve()
                 or Path(host_doc["release"]).resolve()!=root.resolve()
                 or host_doc["release_id"]!=profile["portal_release_id"]):raise ValueError()
-    status=background_host.status(timeout_ms=3000)
+    status=background_host.status(timeout_ms=3000, **host_args)
     generation=status.get("generation") if status.get("state")=="running" else None
     if (status.get("release_id")!=profile["portal_release_id"] or not isinstance(generation,str)
             or not re.fullmatch(r"[0-9a-f]{32}",generation)):
@@ -101,11 +106,30 @@ def status_generation(profile_path):
     return generation
 
 
+def forge_host_args(profile, profile_path):
+    if profile.get("host_mode") != FORGE_HOST_MODE:
+        return {}
+    native = importlib.import_module("portal_gateway.host_native")
+    root = native.canonical_root().parent / "NavisProtocol-Forge-Portal"
+    verify_private_path(root)
+    if (
+        profile.get("schema_version") != 2
+        or profile.get("feature") != "forge"
+        or Path(profile_path).resolve() != (root / "profiles" / "forge.json").resolve()
+        or Path(profile["portal_state"]).resolve() != (root / "portal-state").resolve()
+        or Path(profile["portal_release_root"]).resolve() != (root / "portal-releases" / profile["portal_release_id"]).resolve()
+        or Path(profile["feature_ledger"]).resolve() != (root / "accounting" / "portal-forge.sqlite3").resolve()
+        or not re.fullmatch(r"Navis-Portal/Protocol/navis-protocol-forge/[A-Za-z0-9_.-]+", profile.get("app_key_target", ""))
+    ):
+        raise ValueError("Invalid dedicated Forge Portal binding.")
+    return {"_root": root}
+
+
 def route_blocker(profile, app_id, *, data_class="private_text"):
     """Validate the selected workflow route without selecting an alternate."""
     selected = profile.get("canonical_model_id"), profile.get("endpoint_tag")
     workflow = app_id.removeprefix("navis-protocol-")
-    dedicated_deepseek = workflow in {"banter", "brief", "holocron", "polish", "warroom", "reid"} and profile.get("host_mode") == f"protocol-{workflow}"
+    dedicated_deepseek = workflow in {"banter", "brief", "forge", "holocron", "polish", "warroom", "reid"} and profile.get("host_mode") == f"protocol-{workflow}"
     if dedicated_deepseek:
         allowed = (DEEPSEEK_ROUTE,)
         pin_error = "PORTAL_DEEPSEEK_ROUTE_UNAPPROVED"
@@ -120,6 +144,12 @@ def route_blocker(profile, app_id, *, data_class="private_text"):
     service = importlib.import_module("portal_gateway.service")
     read_commitment = importlib.import_module("portal_gateway.commitment").commitment
     config = service.config(profile["portal_state"])
+    if app_id == FORGE_APP and dedicated_deepseek and (
+        set(config.apps) != {FORGE_APP}
+        or len(config.routes) != 1
+        or not Path(config.database_path).resolve().is_relative_to(Path(profile["portal_state"]).resolve())
+    ):
+        return "PORTAL_FORGE_POLICY_UNAPPROVED"
     try:
         policy, digest = read_commitment(config, app_id, profile["alias"])
     except KeyError:
@@ -130,7 +160,7 @@ def route_blocker(profile, app_id, *, data_class="private_text"):
         return pin_error
     if policy.get("data_class") != data_class or policy.get("pre_dispatch_alternate") is not None:
         return "PORTAL_FORGE_POLICY_UNAPPROVED"
-    if app_id != "navis-protocol-forge" and policy.get("workflow_id") != app_id:
+    if (app_id != FORGE_APP or dedicated_deepseek) and policy.get("workflow_id") != app_id:
         return "PORTAL_WORKFLOW_BINDING_REQUIRED"
     if digest != profile.get("commitment"):
         return "PORTAL_FORGE_COMMITMENT_CHANGED"
@@ -138,11 +168,13 @@ def route_blocker(profile, app_id, *, data_class="private_text"):
 
 
 def forge_route_blocker(profile):
-    return route_blocker(profile, "navis-protocol-forge")
+    return route_blocker(profile, FORGE_APP)
 
 
-def invoke(profile_path,prompt,system,operation_id,cancel,vault_root,expected_host_generation=None):
+def invoke(profile_path,prompt,system,operation_id,cancel,vault_root,expected_host_generation=None,*,require_dedicated=False):
     profile,_,adapter=_load_adapter(profile_path)
+    if require_dedicated and profile.get("host_mode") != FORGE_HOST_MODE:
+        return {"complete":False,"receipt":{"provider":"portal","feature":"forge","code":"PORTAL_PROFILE_INVALID","billing_state":"not_sent","cost_usd":None}}
     if profile.get("schema_version")==2 and expected_host_generation is None:
         return {"complete":False,"receipt":{"provider":"portal","feature":"forge","code":"PORTAL_HOST_MANUAL_START_REQUIRED","billing_state":"not_sent","cost_usd":None}}
     if code := forge_route_blocker(profile):
@@ -150,9 +182,11 @@ def invoke(profile_path,prompt,system,operation_id,cancel,vault_root,expected_ho
             "provider": "portal", "feature": "forge", "code": code,
             "billing_state": "not_sent", "cost_usd": None,
         }}
+    host_args = forge_host_args(profile, profile_path)
     return adapter.generate(profile,prompt,system,operation_id,cancel,profile_path=profile_path,vault_root=vault_root,
                             shared_host=expected_host_generation is not None,
-                            expected_host_generation=expected_host_generation)
+                            expected_host_generation=expected_host_generation,
+                            **({"host_root": host_args["_root"]} if host_args else {}))
 
 
 def profile_path(feature, *, background=False):

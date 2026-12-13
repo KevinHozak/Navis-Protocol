@@ -89,6 +89,23 @@ so live provisioning through that policy would require a coordinated review.
 
 ## Next qualification gate
 
+Forge can explicitly select DeepSeek V4.1 Flash on `parasail/fp8` using
+`NAVIS_FORGE_PORTAL_PROFILE` and a schema 2 `protocol-forge` profile. It binds
+`NavisProtocol-Forge-Portal` to a Forge-only application and route policy,
+a Forge-scoped credential target, and separate gateway and feature ledgers.
+The dedicated host must already be running. The existing shared Forge path
+continues to require Kimi/Wafer. A dedicated profile needs a Portal package
+containing the dedicated Forge adapter and separate approval before live use.
+
+The extracted Navis desktop 1.11.62 installer was exercised with a registered
+Portal 0.2.28 test host, synthetic credentials, and a fake upstream. The
+Forge panel displayed the pinned DeepSeek/Parasail route, required both consent
+checkboxes, rendered and discarded the preview, and recorded one fake
+dispatch in separate settled gateway and feature ledgers. The test registration
+and synthetic credentials were removed afterward.
+
+### Kimi/Wafer qualification
+
 Start with a Forge-only Portal policy in disposable state. Portal 0.2.48
 rejects the installed Kimi/Wafer billing profile when assigned to
 `navis-protocol-forge` because the profile is scoped to Grimoire. A
