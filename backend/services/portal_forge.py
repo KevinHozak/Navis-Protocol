@@ -6,6 +6,7 @@ import re
 import threading
 
 from services import forge_service
+from services.portal_bootstrap import ForgeCredentialScopeError
 
 _POOL=ThreadPoolExecutor(max_workers=2,thread_name_prefix="navis-portal-forge")
 _SLOTS=threading.BoundedSemaphore(2)
@@ -53,9 +54,13 @@ async def submit(root,request,*,expected_host_generation=None):
                     if generation is None:
                         from services.portal_bootstrap import status_generation
                         try:generation=status_generation(profile_path, **kwargs)
+                        except ForgeCredentialScopeError:
+                            raise
                         except Exception:
                             return {"complete":False,"receipt":{"provider":"portal","feature":"forge","code":"PORTAL_HOST_MANUAL_START_REQUIRED","billing_state":"not_sent","cost_usd":None}}
                     return invoke(profile_path,prompt,system or "",operation,cancel,str(root),generation,**kwargs)
+                except ForgeCredentialScopeError:
+                    return {"complete": False, "receipt": PortalFeatureError("PORTAL_UNAVAILABLE_OR_INVALID_PROFILE").receipt}
                 except Exception:
                     return {"complete":False,"receipt":{"provider":"portal","feature":"forge","code":"PORTAL_UNAVAILABLE_OR_INVALID_PROFILE","billing_state":"unknown","cost_usd":None}}
                 finally:_SLOTS.release()

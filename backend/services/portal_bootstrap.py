@@ -18,6 +18,11 @@ DEEPSEEK_ROUTE = ("deepseek/deepseek-v4.1-flash-20260910", "parasail/fp8")
 FORGE_APP = "navis-protocol-forge"
 FORGE_HOST_MODE = "protocol-forge"
 
+
+class ForgeCredentialScopeError(ValueError):
+    """The dedicated Forge profile selected a credential outside its scope."""
+
+
 # Separate roots keep releases, credentials, policies and ledgers isolated.
 DEDICATED_TEXT_ROOTS = {
     "banter": "NavisProtocol-Banter-Portal",
@@ -109,6 +114,9 @@ def status_generation(profile_path, *, require_dedicated=False):
 def forge_host_args(profile, profile_path):
     if profile.get("host_mode") != FORGE_HOST_MODE:
         return {}
+    target = profile.get("app_key_target")
+    if not isinstance(target, str) or not re.fullmatch(r"Navis-Portal/Protocol/navis-protocol-forge/[A-Za-z0-9_.-]+", target):
+        raise ForgeCredentialScopeError()
     native = importlib.import_module("portal_gateway.host_native")
     root = native.canonical_root().parent / "NavisProtocol-Forge-Portal"
     verify_private_path(root)
@@ -119,7 +127,6 @@ def forge_host_args(profile, profile_path):
         or Path(profile["portal_state"]).resolve() != (root / "portal-state").resolve()
         or Path(profile["portal_release_root"]).resolve() != (root / "portal-releases" / profile["portal_release_id"]).resolve()
         or Path(profile["feature_ledger"]).resolve() != (root / "accounting" / "portal-forge.sqlite3").resolve()
-        or not re.fullmatch(r"Navis-Portal/Protocol/navis-protocol-forge/[A-Za-z0-9_.-]+", profile.get("app_key_target", ""))
     ):
         raise ValueError("Invalid dedicated Forge Portal binding.")
     return {"_root": root}

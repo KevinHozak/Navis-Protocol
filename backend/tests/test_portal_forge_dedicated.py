@@ -133,8 +133,10 @@ def qualify(work, portal):
         assert selected == target
         return key.encode()
 
-    def call(**changes):
-        return asyncio.run(portal_forge.submit(vault, {**request, **changes}))
+    def call(*, expected_host_generation=None, **changes):
+        return asyncio.run(portal_forge.submit(
+            vault, {**request, **changes}, expected_host_generation=expected_host_generation
+        ))
 
     owner = host_native.process_identity()
     try:
@@ -149,6 +151,17 @@ def qualify(work, portal):
         ):
             with pytest.raises(portal_forge.PortalFeatureError, match="PORTAL_PRIVACY_OPT_IN_REQUIRED"):
                 call(allow_external_text=False)
+            service.atomic(profile_path, {
+                **profile, "app_key_target": "Navis-Portal/Protocol/navis-protocol-other/fixture",
+            })
+            for expected_generation in (None, generation):
+                with pytest.raises(portal_forge.PortalFeatureError, match="PORTAL_UNAVAILABLE_OR_INVALID_PROFILE") as denied:
+                    call(expected_host_generation=expected_generation)
+                assert denied.value.receipt["billing_state"] == "not_sent"
+                assert denied.value.receipt["cost_usd"] is None
+            assert not sent and not key_reads
+            assert gateway.store.snapshot()["calls"] == []
+            assert not Path(profile["feature_ledger"]).exists()
             service.atomic(profile_path, {**profile, "endpoint_tag": "parasail/other"})
             with pytest.raises(portal_forge.PortalFeatureError, match="PORTAL_DEEPSEEK_ROUTE_UNAPPROVED"):
                 call()
