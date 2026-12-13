@@ -2237,10 +2237,14 @@ fn python_holocron(
     let runtime = crate::command::resolve_python_runtime(backend, !cfg!(debug_assertions))?;
     let mut command = crate::command::hidden_command(&runtime.to_string_lossy());
     command
+        .arg("-B")
         .arg(backend.join("native_holocron.py"))
         .current_dir(backend)
         .env_clear();
-    for key in ["PATH", "SystemRoot", "TEMP", "TMP", "NAVIS_PORTAL_ENABLED", "NAVIS_PORTAL_TEXT_PROFILES", "NAVIS_OPENROUTER_CONFIG"] {
+    for key in [
+        "PATH", "SystemRoot", "TEMP", "TMP", "NAVIS_PORTAL_ENABLED", "NAVIS_PORTAL_TEXT_PROFILES",
+        "NAVIS_OPENROUTER_CONFIG", "NAVIS_HOLOCRON_PORTAL_PROFILE",
+    ] {
         if let Ok(value) = std::env::var(key) {
             command.env(key, value);
         }
