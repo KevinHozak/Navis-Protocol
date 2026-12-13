@@ -82,6 +82,8 @@ def test_dedicated_banter_profile_is_manual_only(monkeypatch, tmp_path):
     ("banter", True, "settled"),
     ("brief", False, "settled"),
     ("holocron", False, "settled"),
+    ("holocron", False, "deepseek_dedicated"),
+    ("holocron", False, "deepseek_outside_scope"),
     ("neural_chat", False, "settled"),
     ("neural_chat", False, "desktop"),
     ("neural_chat", False, "wrong_endpoint"),

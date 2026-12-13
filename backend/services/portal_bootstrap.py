@@ -20,6 +20,7 @@ DEEPSEEK_ROUTE = ("deepseek/deepseek-v4.1-flash-20260910", "parasail/fp8")
 DEDICATED_TEXT_ROOTS = {
     "banter": "NavisProtocol-Banter-Portal",
     "brief": "NavisProtocol-Brief-Portal",
+    "holocron": "NavisProtocol-Holocron-Portal",
     "neural_chat": "NavisProtocol-Portal",
     "polish": "NavisProtocol-Polish-Portal",
     "warroom": "NavisProtocol-WarRoom-Portal",
@@ -104,7 +105,7 @@ def route_blocker(profile, app_id, *, data_class="private_text"):
     """Validate the selected workflow route without selecting an alternate."""
     selected = profile.get("canonical_model_id"), profile.get("endpoint_tag")
     workflow = app_id.removeprefix("navis-protocol-")
-    dedicated_deepseek = workflow in {"banter", "brief", "polish", "warroom", "reid"} and profile.get("host_mode") == f"protocol-{workflow}"
+    dedicated_deepseek = workflow in {"banter", "brief", "holocron", "polish", "warroom", "reid"} and profile.get("host_mode") == f"protocol-{workflow}"
     if dedicated_deepseek:
         allowed = (DEEPSEEK_ROUTE,)
         pin_error = "PORTAL_DEEPSEEK_ROUTE_UNAPPROVED"

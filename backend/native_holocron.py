@@ -56,6 +56,8 @@ def dispatch(path: str, method: str = "GET", body: dict = None) -> dict:
 
     # 5. AI Debrief: /api/holocron/weekly/{week_id}/debrief/ai
     if clean_path.endswith("/debrief/ai"):
+        if method != "POST":
+            raise ValueError("AI debrief generation requires POST.")
         parts = clean_path.split("/")
         week_id = parts[-3]
         holocron_data = build_weekly_holocron(NAVIS_ROOT, week_id=week_id)
