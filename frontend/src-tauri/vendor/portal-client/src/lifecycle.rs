@@ -153,7 +153,13 @@ struct Registration {
     _pins: Vec<File>,
 }
 fn release_file_limit(version: &str) -> usize {
-    if version == "0.2.23" { 65 } else { 64 }
+    match version {
+        "0.2.23" => 65,
+        "0.2.24" | "0.2.25" | "0.2.26" => 66,
+        "0.2.27" => 67,
+        "0.2.28" | "0.2.47" | "0.2.48" => 68,
+        _ => 64,
+    }
 }
 fn release_inventory(release: &Path, files: &BTreeMap<String, String>) -> Result<(), ClientError> {
     let expected: BTreeSet<PathBuf> = files
@@ -406,6 +412,10 @@ pub fn pin_private_fixture(root: &Path, path: &Path, expected_sha256: Option<&st
 pub struct RegisteredRuntime { path: PathBuf, sha256: String, registration: Arc<Registration> }
 impl RegisteredRuntime { pub fn path(&self) -> &Path { &self.path } pub fn sha256(&self) -> &str { &self.sha256 } }
 pub fn registered_runtime() -> Result<RegisteredRuntime, ClientError> { registered_runtime_at(&native::root()?) }
+fn forge_root() -> Result<PathBuf, ClientError> {
+    Ok(native::root()?.parent().ok_or_else(invalid)?.join("NavisProtocol-Forge-Portal"))
+}
+pub fn registered_forge_runtime() -> Result<RegisteredRuntime, ClientError> { registered_runtime_at(&forge_root()?) }
 #[cfg(feature = "host-fixtures")]
 pub fn registered_runtime_fixture(root: &Path) -> Result<RegisteredRuntime, ClientError> { registered_runtime_at(root) }
 fn registered_runtime_at(root: &Path) -> Result<RegisteredRuntime, ClientError> {
@@ -589,6 +599,7 @@ impl HostConnection {
 
 #[derive(Clone, Default)]
 pub struct SharedPortal {
+    forge: bool,
     #[cfg(any(test, feature = "host-fixtures"))]
     fixture: Option<(PathBuf, PathBuf, String)>,
 }
@@ -597,10 +608,15 @@ impl SharedPortal {
     pub fn registered() -> Self {
         Self::default()
     }
+    /// Attach to the fixed Forge registration without starting a service.
+    pub fn registered_forge() -> Self {
+        Self { forge: true, ..Self::default() }
+    }
     #[cfg(any(test, feature = "host-fixtures"))]
     pub fn fixture(root: PathBuf, worker: PathBuf, sha256: String) -> Self {
         Self {
             fixture: Some((root, worker, sha256)),
+            ..Self::default()
         }
     }
     pub fn acquire(&self, timeout: Duration, cancel: &Cancellation) -> LifecycleTask {
@@ -710,13 +726,17 @@ impl SharedPortal {
         #[cfg(any(test, feature = "host-fixtures"))]
         let root = match &self.fixture {
             Some((root, _, _)) => root.clone(),
+            None if self.forge => forge_root()?,
             None => native::root()?,
         };
         #[cfg(not(any(test, feature = "host-fixtures")))]
-        let root = native::root()?;
+        let root = if self.forge { forge_root()? } else { native::root()? };
         let registration = Arc::new(Registration::load(root)?);
         check()?;
-        if let Some(pipe) = native::broker_pipe()? {
+        if self.forge && acquire {
+            return Err(error("not_sent", "HOST_MANUAL_START_REQUIRED"));
+        }
+        if let Some(pipe) = if self.forge { None } else { native::broker_pipe()? } {
             let frame = native::broker_request(
                 &pipe, acquire, deadline, cancel, dropped, &registration,
             )?;
@@ -735,6 +755,12 @@ impl SharedPortal {
         let p = &registration.profile;
         let mut command = Command::new(&p.runtime.executable);
         command.args(["-I", "-B"]);
+        if self.forge {
+            command.args(["-c", "import json,sys; from pathlib import Path; sys.path.insert(0,sys.argv[1]); from portal_gateway.background_host import status; print(json.dumps(status(timeout_ms=int(sys.argv[3]),_root=Path(sys.argv[2]))))"])
+                .arg(&p.release)
+                .arg(&registration.root)
+                .arg(timeout.as_millis().to_string());
+        }
         #[cfg(any(test, feature = "host-fixtures"))]
         let mut fixture_pin: Option<File> = None;
         #[cfg(any(test, feature = "host-fixtures"))]
@@ -749,7 +775,7 @@ impl SharedPortal {
                 .arg(if acquire { "acquire" } else { "status" })
                 .arg(root)
                 .arg(&p.release);
-        } else {
+        } else if !self.forge {
             command
                 .arg(p.release.join("bootstrap.py"))
                 .arg(if acquire {
@@ -763,7 +789,7 @@ impl SharedPortal {
                 .arg(timeout.as_millis().to_string());
         }
         #[cfg(not(any(test, feature = "host-fixtures")))]
-        command
+        if !self.forge { command
             .arg(p.release.join("bootstrap.py"))
             .arg(if acquire {
                 "background-acquire"
@@ -773,7 +799,7 @@ impl SharedPortal {
             .arg("--state")
             .arg(&p.state)
             .arg("--timeout-ms")
-            .arg(timeout.as_millis().to_string());
+            .arg(timeout.as_millis().to_string()); }
         command.env_clear();
         for key in ["SystemRoot", "WINDIR", "TEMP", "TMP"] {
             if let Some(value) = std::env::var_os(key) {
@@ -1077,7 +1103,9 @@ mod tests {
     fn new_host_inventory_budget_is_exact_and_historical_cap_stays_fixed() {
         assert_eq!(release_file_limit("0.2.22"),64);
         assert_eq!(release_file_limit("0.2.23"),65);
-        assert_eq!(release_file_limit("0.2.24"),64);
+        assert_eq!(release_file_limit("0.2.24"),66);
+        assert_eq!(release_file_limit("0.2.28"),68);
+        assert_eq!(release_file_limit("0.2.48"),68);
     }
     fn launch_fixture(state: &str, generation: &str, include_bootstrap: bool) -> HostConnection {
         let root = PathBuf::from(r"C:\PortalFixture");

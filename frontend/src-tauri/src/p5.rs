@@ -75,6 +75,11 @@ async fn acquire_portal_connection(context:&portal_client::lifecycle::SharedPort
 }
 
 fn pin_registered_portal_runtime()->Result<(PathBuf,portal_client::lifecycle::PrivatePin),portal_client::ClientError>{
+    if std::env::var_os("NAVIS_FORGE_PORTAL_PROFILE").is_some() {
+        let registered = portal_client::lifecycle::registered_forge_runtime()?;
+        let executable = registered.path().to_path_buf();
+        return Ok((executable, portal_client::lifecycle::pin_registered_runtime(registered)?));
+    }
     #[cfg(test)]
     let registered=match std::env::var_os("NAVIS_PORTAL_PROFILE"){
         Some(profile)=>{
@@ -873,8 +878,14 @@ async fn forge_request_impl(app: AppHandle, path: String, method: String, body: 
         };
         if registered_operation!=operation{return Ok(response(400,json!({"detail":{"code":"PORTAL_OPERATION_MISMATCH","billing_state":"not_sent"}})));}
         if cancel.is_cancelled(){return Ok(response(499,json!({"detail":{"code":"PORTAL_CANCELLED","billing_state":"not_sent"}})));}
-        let context=portal_client::lifecycle::SharedPortal::registered();
-        let connection = match acquire_portal_connection(&context,&cancel).await {
+        let dedicated_forge = std::env::var_os("NAVIS_FORGE_PORTAL_PROFILE").is_some();
+        let connection_result = if dedicated_forge {
+            portal_client::lifecycle::SharedPortal::registered_forge()
+                .status(PORTAL_STARTUP_ACQUIRE_TIMEOUT, cancel.sdk()).await
+        } else {
+            acquire_portal_connection(&portal_client::lifecycle::SharedPortal::registered(), &cancel).await
+        };
+        let connection = match connection_result {
                 Ok(connection) => connection,
                 Err(_) if cancel.is_cancelled()=>return Ok(response(499,json!({"detail":{"code":"PORTAL_CANCELLED","billing_state":"not_sent"}}))),
                 Err(error) => return Ok(response(503, json!({"detail":{"code":error.code,"billing_state":error.kind}}))),
@@ -917,7 +928,7 @@ fn forge_request_inner(app: &AppHandle, path: &str, method: &str, body: Option<V
         }
     };
     let mut command = crate::command::hidden_command(&runtime.to_string_lossy());
-    if portal_mode{command.args(["-m","services.forge_service","portal-worker"]);}
+    if portal_mode{command.args(["-B","-m","services.forge_service","portal-worker"]);}
     else{command.args(["-m","services.forge_service",action]);}
     command.current_dir(backend).env_clear();
     for key in ["PATH", "SystemRoot", "TEMP", "TMP"] {
@@ -925,7 +936,7 @@ fn forge_request_inner(app: &AppHandle, path: &str, method: &str, body: Option<V
     }
     if portal_mode {
         command.env("NAVIS_NATIVE_PORTAL", "1");
-        for key in ["NAVIS_PORTAL_ENABLED", "NAVIS_PORTAL_PROFILE"] {
+        for key in ["NAVIS_PORTAL_ENABLED", "NAVIS_PORTAL_PROFILE", "NAVIS_FORGE_PORTAL_PROFILE"] {
             if let Ok(value) = std::env::var(key) { command.env(key, value); }
         }
     } else {

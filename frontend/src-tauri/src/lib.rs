@@ -37,9 +37,26 @@ async fn portal_host_status(window: tauri::WebviewWindow) -> Result<serde_json::
     if !owns_portal_lifecycle(&window) { return Err("Portal host status is available only from the main Navis desktop window.".into()); }
     use std::time::Duration;
     let cancel = portal_client::Cancellation::default();
-    let connection = portal_client::lifecycle::SharedPortal::registered()
+    let host = if std::env::var_os("NAVIS_FORGE_PORTAL_PROFILE").is_some() {
+        portal_client::lifecycle::SharedPortal::registered_forge()
+    } else {
+        portal_client::lifecycle::SharedPortal::registered()
+    };
+    let connection = host
         .status(Duration::from_secs(5), &cancel).await.map_err(|error| error.code.to_string())?;
     Ok(connection.receipt())
+}
+
+#[tauri::command]
+fn portal_forge_route(window: tauri::WebviewWindow) -> Result<&'static str, String> {
+    if !owns_portal_lifecycle(&window) {
+        return Err("Forge route is available only from the main Navis desktop window.".into());
+    }
+    Ok(if std::env::var_os("NAVIS_FORGE_PORTAL_PROFILE").is_some() {
+        "DeepSeek V4.1 Flash on Parasail"
+    } else {
+        "Kimi K3.1 Pro on Wafer"
+    })
 }
 
 fn owns_portal_lifecycle(window: &tauri::WebviewWindow) -> bool {
@@ -429,6 +446,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             healthcheck,
             portal_host_status,
+            portal_forge_route,
             startup_diagnostics,
             lounge_request,
             start_lounge_operation,
