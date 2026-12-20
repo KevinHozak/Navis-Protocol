@@ -11,8 +11,8 @@ function component(name, apiFetch) {
     filename: `${name}.js`, jsc: { parser: { syntax: 'ecmascript', jsx: true },
       transform: { react: { runtime: 'classic' } }, target: 'es2020' }, module: { type: 'commonjs' },
   }).code;
-  vm.runInNewContext(code, { React, module, exports: module.exports, console,
-    require: id => id === './RelatedNotes' ? component('RelatedNotes', apiFetch) : id === 'react' ? React : id === 'framer-motion' ? { motion: { div: 'div' } } : { apiFetch },
+  vm.runInNewContext(code, { React, module, exports: module.exports, console, window: new EventTarget(), Event,
+    require: id => id === './AreaTags' ? component('AreaTags', apiFetch) : id === './RelatedNotes' ? component('RelatedNotes', apiFetch) : id === 'react' ? React : id === 'framer-motion' ? { motion: { div: 'div' } } : { apiFetch, isTauriRuntime: () => true },
   });
   return module.exports.default;
 }
@@ -26,6 +26,10 @@ const label = (root, text, type) => root.root.findAllByType('label').find(l => l
     const body = options?.body && JSON.parse(options.body);
     requests.push({ path, body });
     const value = path.endsWith('/generate') ? { brief: Object.fromEntries(['Goal', 'Known facts', 'Uncertainties', 'One suggested next action'].map(k => [k, 'Synthetic reviewed text'])) }
+      : body?.action === 'preview' ? { state: 'ready', digest: 'version', suggestions: [
+        { tag: '#area/self', topics: ['sleep', 'exercise'] }, { tag: '#area/home', topics: ['family', 'garden'] },
+      ] }
+      : body?.action === 'apply' ? { state: 'saved', tags: body.selected }
       : path.endsWith('/sources') ? { sources: [{ path: 'Library/Source.md', content: 'Synthetic source unchanged.', sha256: 'fixture-digest' }] }
       : { saved: true, path: 'Library/Notes/fixture.md' };
     return { ok: true, json: async () => value };
@@ -63,9 +67,23 @@ const label = (root, text, type) => root.root.findAllByType('label').find(l => l
     await act(async () => label(root, text, 'textarea').props.onChange({ target: { value: `Reviewed ${text}` } }));
   }
   await act(async () => button(root, 'Save knowledge note').props.onClick());
-  assert.equal(requests.at(-1).body.filename, 'my-own-name');
-  assert.equal(requests.at(-1).body.sources[0].sha256, 'fixture-digest');
-  assert.equal(requests.at(-1).body.destination, 'Library/Notes');
+  const save = requests.at(-2);
+  assert.equal(save.body.filename, 'my-own-name');
+  assert.equal(save.body.sources[0].sha256, 'fixture-digest');
+  assert.equal(save.body.destination, 'Library/Notes');
+  assert.deepEqual(requests.at(-1).body, { action: 'preview', source: 'Library/Notes/fixture.md' });
+  assert.equal(button(root, 'Apply selected tags').props.disabled, true);
+  const requestCount = requests.length;
+  await act(async () => button(root, 'Dismiss').props.onClick());
+  assert.equal(requests.length, requestCount);
+  await act(async () => button(root, 'Review tags').props.onClick());
+  const boxes = root.root.findAllByType('input').filter(node => node.props.type === 'checkbox');
+  assert.equal(boxes.length, 2);
+  await act(async () => boxes[1].props.onChange({ target: { checked: true } }));
+  assert.equal(root.root.findAllByType('code').at(-1).children[0], '#area/home');
+  await act(async () => button(root, 'Apply selected tags').props.onClick());
+  assert.deepEqual(requests.at(-1).body, { action: 'apply', source: 'Library/Notes/fixture.md',
+    selected: ['#area/home'], digest: 'version' });
   await act(async () => button(root, 'Discard note').props.onClick());
   await act(async () => button(root, 'Load selected sources').props.onClick());
   await act(async () => question().props.onChange({ target: { value: 'CON' } }));

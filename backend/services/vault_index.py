@@ -1,5 +1,5 @@
 """Private FTS5 generations. Only the local operator rebuilds; MCP searches read."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
@@ -353,25 +353,9 @@ def _excerpt(relative, text, digest, info, offset):
             "modified_at": datetime.fromtimestamp(info.st_mtime, timezone.utc).isoformat()}
 
 
-def search_vault(policy, state_directory, arguments, *, deadline=None, discovery=None):
-    # discovery is an internal strategy, never a caller-controlled MCP argument.
-    deadline = time.monotonic() + 10 if deadline is None else deadline
-    _check(deadline)
-    policy.require_root()
-    if not isinstance(arguments, dict) or set(arguments) - {"query", "root", "limit"}:
-        raise VaultAccessError("invalid_argument")
-    query = discovery.query if discovery else _query(arguments.get("query"))
-    limit, subtree = arguments.get("limit", 10), arguments.get("root")
-    if (type(limit) is not int  # noqa: E721 - exact JSON scalar type required
-            or not 1 <= limit <= 20):
-        raise VaultAccessError("invalid_argument")
-    if subtree is not None:
-        try:
-            subtree = _parts(subtree)
-        except VaultAccessError:
-            raise VaultAccessError("invalid_argument") from None
-        if not policy.allows(subtree):
-            raise VaultAccessError("not_found")
+@contextmanager
+def open_generation(policy, state_directory, deadline):
+    """Pin one read-only generation after checking its policy and manifest."""
     state = _state_directory(policy, state_directory)
     target = state / "vault-index.db"
     try:
@@ -401,6 +385,33 @@ def search_vault(policy, state_directory, arguments, *, deadline=None, discovery
             indexed_paths = [r[0] for r in db.execute("SELECT path FROM notes LIMIT ?", (MAX_NOTES + 1,))]
             if len(recorded) != len(rows) or len(indexed_paths) != len(rows) or set(indexed_paths) != set(recorded):
                 raise VaultAccessError("index_unavailable")
+            yield db, meta, recorded, digests
+    except OSError:
+        policy.require_root()
+        raise VaultAccessError("index_unavailable") from None
+
+
+def search_vault(policy, state_directory, arguments, *, deadline=None, discovery=None):
+    # discovery is an internal strategy, never a caller-controlled MCP argument.
+    deadline = time.monotonic() + 10 if deadline is None else deadline
+    _check(deadline)
+    policy.require_root()
+    if not isinstance(arguments, dict) or set(arguments) - {"query", "root", "limit"}:
+        raise VaultAccessError("invalid_argument")
+    query = discovery.query if discovery else _query(arguments.get("query"))
+    limit, subtree = arguments.get("limit", 10), arguments.get("root")
+    if (type(limit) is not int  # noqa: E721 - exact JSON scalar type required
+            or not 1 <= limit <= 20):
+        raise VaultAccessError("invalid_argument")
+    if subtree is not None:
+        try:
+            subtree = _parts(subtree)
+        except VaultAccessError:
+            raise VaultAccessError("invalid_argument") from None
+        if not policy.allows(subtree):
+            raise VaultAccessError("not_found")
+    try:
+        with open_generation(policy, state_directory, deadline) as (db, meta, recorded, digests):
             # An explicit root bounds both the query and its freshness work.
             # Keep the original policy for index identity and source access;
             # narrow only the walk, retaining denies and pinned root identity.

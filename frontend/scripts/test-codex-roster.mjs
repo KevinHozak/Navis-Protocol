@@ -40,6 +40,7 @@ async function loadComponent(filename, imports) {
 const EntityRail = await loadComponent('EntityRail.js', {
   react: { default: React, useEffect: React.useEffect, useState: React.useState },
   'framer-motion': { motion: { div: 'div' }, AnimatePresence: 'div' },
+  './AreaTags': { AreaNotes: () => null },
   './JournalCalendar': { default: () => null },
 });
 const SectorRail = await loadComponent('SectorRail.js', {

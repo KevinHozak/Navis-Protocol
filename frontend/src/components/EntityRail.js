@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import JournalCalendar from './JournalCalendar';
+import { AreaNotes } from './AreaTags';
 
 export default function EntityRail({ entities = [], activeEntityId, onSelect, activeSector, loading = false, entityLoadError, onRetry, selectedJournalDate, onJournalDateSelect, onRolloverComplete }) {
   const [filter, setFilter] = useState('');
@@ -120,6 +121,9 @@ export default function EntityRail({ entities = [], activeEntityId, onSelect, ac
               )}
             </motion.div>
           )}
+          {['SANCTUM', 'DOMESTIC', 'FRONT', 'GAUNTLET', 'OUTLAND'].includes(activeSector) &&
+            <AreaNotes key={activeSector} sector={activeSector} filter={filter}
+              activeEntityId={activeEntityId} onSelect={onSelect} />}
         </div>
       )}
     </aside>

@@ -1,5 +1,6 @@
 "use client";
 import RelatedNotes from './RelatedNotes';
+import AreaTags from './AreaTags';
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { apiFetch } from '@/lib/desktopApi';
@@ -66,7 +67,10 @@ export default function KnowledgeNoteComposer({ candidates = [] }) {
         <div className="flex gap-2"><button type="button" onClick={save} disabled={busy || !filename.trim() || Object.values(fields).some(value => !value.trim())} className="rounded bg-cyan-400 px-3 py-2 text-sm font-bold text-zinc-950 disabled:opacity-40">Save knowledge note</button><button type="button" disabled={busy} onClick={() => { setSources(null); setFields(empty); setFilename(''); setFilenameEdited(false); setError(''); setReceipt(''); }} className="px-3 py-2 text-sm text-white/70">Discard note</button></div>
       </>}
       {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
-      {receipt && <p role="status" className="text-sm text-cyan-300">Saved: {receipt}</p>}
+      {receipt && <>
+        <p role="status" className="text-sm text-cyan-300">Saved: {receipt}</p>
+        <AreaTags key={receipt} source={receipt} />
+      </>}
     </motion.div>}
   </section>;
 }

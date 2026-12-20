@@ -761,6 +761,15 @@ class JournalEntryRequest(BaseModel):
 from services.journal_polish import JOURNAL_SECTION_HEADINGS, polish_output_emoji, format_polished_journal_entry  # noqa: F401 -- compatibility exports
 
 
+@app.post("/api/knowledge-notes/area-tags")
+async def review_area_tags(body: dict, request: Request):
+    import asyncio
+    from services.area_tags import area_tags
+    if not request.client or request.client.host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(status_code=403, detail="Local only.")
+    return await asyncio.to_thread(area_tags, NAVIS_ROOT, body)
+
+
 @app.post("/api/knowledge-notes/wikilinks")
 async def review_wikilinks(body: dict, request: Request):
     import asyncio
