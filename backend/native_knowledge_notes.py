@@ -10,6 +10,9 @@ try:
     body = request.get("body", {})
     if request.get("path") == "/api/knowledge-notes/sources":
         result = selected_sources(os.environ["NAVIS_ROOT"], body.get("paths"))
+    elif request.get("path") == "/api/knowledge-notes/area-tags":
+        from services.area_tags import area_tags
+        result = area_tags(os.environ["NAVIS_ROOT"], body)
     elif request.get("path") == "/api/knowledge-notes/wikilinks":
         from services.wikilinks import wikilinks
         result = wikilinks(os.environ["NAVIS_ROOT"], body)

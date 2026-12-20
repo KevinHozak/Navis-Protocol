@@ -22,6 +22,7 @@ import WarRoom from './WarRoom';
 import { apiFetch, apiUrl } from '../lib/desktopApi';
 import VaultAssetImage from './VaultAssetImage';
 import RelatedNotes from './RelatedNotes';
+import AreaTags from './AreaTags';
 import WikilinkReview from './WikilinkReview';
 import JournalEntryComposer from './JournalEntryComposer';
 import AIExperimentSettings from './AIExperimentSettings';
@@ -1260,6 +1261,8 @@ export default function SectorView({
               savedReceipt={journalEntryReceipt}
             />
           )}
+          {eligible && source.startsWith('Library/') &&
+            <AreaTags key={source} source={source} onRefresh={onRefreshNote} />}
           <Renderer
             source={source}
             onRefresh={onRefreshNote}

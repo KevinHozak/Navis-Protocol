@@ -1,6 +1,6 @@
 """Local, reviewed Journal/Library wikilinks. No MCP mutation tools."""
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date
 from hashlib import sha256
@@ -169,7 +169,8 @@ def verify(policy, env, expected):
             raise VaultAccessError("source_changed")
 
 
-def apply_pair(policy, env, body):
+@contextmanager
+def review_lock(policy, env):
     # Serialize web and native approvals without keeping note content in the lock.
     state = _state_directory(policy, env["NAVIS_MCP_STATE_DIR"])
     lock = state / "wikilinks.lock.db"
@@ -177,6 +178,11 @@ def apply_pair(policy, env, body):
         _no_links(lock)
     with closing(sqlite3.connect(lock, timeout=2)) as db:
         db.execute("BEGIN IMMEDIATE")
+        yield
+
+
+def apply_pair(policy, env, body):
+    with review_lock(policy, env):
         accepted = body["accepted"]
         a, b = accepted
         if a["path"] != body["source"]:

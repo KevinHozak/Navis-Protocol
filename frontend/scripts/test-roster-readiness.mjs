@@ -27,6 +27,7 @@ await mod.link(async name => {
   const values = name === 'react' ? { default: React, ...React }
     : name === 'react/jsx-runtime' ? require('react/jsx-runtime')
     : name === 'framer-motion' ? require('framer-motion')
+    : name === './AreaTags' ? { AreaNotes: () => null }
     : name === './JournalCalendar' ? { default: () => null } : null;
   if (!values) throw new Error(`Unexpected import ${name}`);
   const dep = new vm.SyntheticModule(Object.keys(values), function () { for (const [k, v] of Object.entries(values)) this.setExport(k, v); }, { context });
