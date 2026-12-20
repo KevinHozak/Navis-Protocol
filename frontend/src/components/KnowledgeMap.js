@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import TopicTrends from './TopicTrends';
 import HistoricalReview from './HistoricalReview';
 import VaultHealth from './VaultHealth';
-import { Activity, History, Network, RefreshCw, X } from 'lucide-react';
+import { Activity, TrendingUp, History, Network, RefreshCw, X } from 'lucide-react';
 import { API_BASE, apiFetch, isTauriRuntime } from '../lib/desktopApi';
 import { initial, layout, title } from '../lib/knowledgeMap.mjs';
 import TopicCanvas from './TopicCanvas';
@@ -169,7 +170,8 @@ function Explorer({ data, open }) {
 
 function VaultWindow({ close, action }) {
   const health = action === 'health';
-  const label = health ? 'Vault health' : 'Knowledge map';
+  const trends = action === 'trends';
+  const label = trends ? 'Topic trends' : health ? 'Vault health' : 'Knowledge map';
   const [reader, open] = useState(null);
   function refresh() {
     open(null);
@@ -190,12 +192,13 @@ function VaultWindow({ close, action }) {
         {data.state === 'ready' && <p className="mt-1 text-xs text-slate-400">Read only · {data.scope.join(' + ')} · Indexed {new Date(data.indexedAt).toLocaleString()}{data.missing && ' · Some folders unavailable'}</p>}
       </div>
       <button className={control} disabled={data.state === 'loading'} onClick={refresh}><RefreshCw size={15} />Refresh</button>
-      <button className={control} aria-label={health ? 'Close dashboard' : 'Close map'} onClick={close}><X size={16} /></button>
+      <button className={control} aria-label={trends ? 'Close trends' : health ? 'Close dashboard' : 'Close map'} onClick={close}><X size={16} /></button>
     </header>
     {data.state === 'ready' ? <>
-      {health ? <VaultHealth data={data} open={open} /> : <Explorer data={data} open={open} />}
+      {trends ? <TopicTrends data={data} open={open} /> :
+        health ? <VaultHealth data={data} open={open} /> : <Explorer data={data} open={open} />}
       {reader && <Reader node={reader} generation={data.generation} close={() => open(null)}
-        backLabel={health ? 'Back to dashboard' : 'Back to map'} invalidate={setData} />}
+        backLabel={trends ? 'Back to trends' : health ? 'Back to dashboard' : 'Back to map'} invalidate={setData} />}
     </> :
       <p role="status" className="py-16 text-center text-slate-300">{messages[data.state] || messages.unavailable}</p>}
   </Modal>;
@@ -209,6 +212,7 @@ export default function KnowledgeMap() {
   }
   return <div className="flex flex-wrap gap-2">
     <button type="button" className={control + ' border-teal-800 text-teal-200'} onClick={() => setAction('map')}><Network size={17} />Knowledge map</button>
+    <button type="button" className={control + ' border-cyan-800 text-cyan-200'} onClick={() => setAction('trends')}><TrendingUp size={17} />Topic trends</button>
     <button type="button" className={control + ' border-sky-800 text-sky-200'} onClick={() => setAction('health')}><Activity size={17} />Vault health</button>
     <button type="button" className={control + ' border-violet-800 text-violet-200'} onClick={() => setAction('history')}><History size={17} />Enrich existing notes</button>
     {action === 'history' ? <Modal label="Enrich existing notes" close={close}>

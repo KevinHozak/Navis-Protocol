@@ -1,6 +1,6 @@
 [package]
 name = "navis-protocol"
-version = "1.11.68"
+version = "1.11.69"
 description = "Navis Protocol native desktop cockpit"
 authors = ["Navis Protocol"]
 edition = "2021"

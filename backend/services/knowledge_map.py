@@ -21,15 +21,21 @@ COMMON = set("note journal library daily entry section review reviewed findings 
              "source selected references uncertainty disagreements https http www com sha".split())
 
 
-def features(text):
+def features(text, *, trends=False):
     # Avoid interpreting link destinations, front matter, or code as shared subjects.
     words, links = Counter(), {}
     try:
+        if trends:
+            text = re.sub(r"<!--.*?-->", " ", text, flags=re.S)
+            if "<!--" in text:
+                raise ValueError("Unclosed comment")
         tags = analyze(text)[0] if "area/" in text.lower() else set()
         references = False
         for number, line in prose(text):
             if line.strip() == "## Selected source references":
                 references = True
+            if trends and (references or re.match(r"^#{1,6}\s", line.strip())):
+                continue
             for match in LINK.finditer(line):
                 name = match[1].strip().casefold().removesuffix(".md")
                 links.setdefault(name, number)
@@ -40,6 +46,9 @@ def features(text):
     except ValueError:
         # An unclosed fence must not make the note or its existence disappear.
         return [], {}, None
+    if trends:
+        for word in "notes tasks today yesterday tomorrow day week month year time like really just also still much one two now".split():
+            words.pop(word, None)
     for word in COMMON:
         words.pop(word, None)
     return [word for word, _ in words.most_common(48)], dict(sorted(links.items())), sorted(tags)
@@ -52,6 +61,28 @@ def note_date(path, info, tz):
         except ValueError:
             pass
     return datetime.fromtimestamp(info.st_mtime, tz).date().isoformat()
+
+
+def trend_report(nodes, terms, tz):
+    """Keep only recurring terms in each collection. Never mix date semantics."""
+    counts = Counter()
+    skipped = Counter()
+    rows = []
+    for node, words in zip(nodes, terms):
+        folder = node["path"].split("/", 1)[0].casefold()
+        if node["tags"] is None:
+            skipped[folder] += 1
+            continue
+        if folder == "journal":
+            # Maps can fall back to modification time. Timelines must not.
+            if Path(node["path"]).stem != node["date"]:
+                skipped[folder] += 1
+                continue
+        counts.update((folder, word) for word in words)
+        rows.append({**node, "folder": folder, "topics": words})
+    for row in rows:
+        row["topics"] = [w for w in row["topics"] if counts[row["folder"], w] >= 2]
+    return {"nodes": rows, "skipped": dict(skipped), "today": datetime.now(tz).date().isoformat()}
 
 
 def health_report(nodes, edges, digests, problems):
@@ -164,7 +195,7 @@ def knowledge_map(root, body):
         deadline = time.monotonic() + scan_timeout_seconds(env)
         tz = ZoneInfo(policy.timezone)
         action = body.get("action")
-        if action not in ("map", "read", "health"):
+        if action not in ("map", "read", "health", "trends"):
             return {"state": "unavailable"}
         with index.open_generation(policy, env["NAVIS_MCP_STATE_DIR"], deadline) as (_, meta, recorded, digests):
             expected = {p: data for p, data in recorded.items() if p.split("/", 1)[0].casefold() in ROOTS}
@@ -192,15 +223,19 @@ def knowledge_map(root, body):
 
         def describe(path):
             text, info = snapshot(path)
-            words, links, tags = features(text)
-            return {"path": path, "date": note_date(path, info, tz), "tags": tags if action == "health" else tags or []}, words, links
+            words, links, tags = features(text, trends=action == "trends")
+            node = {"path": path, "date": note_date(path, info, tz), "tags": (tags or []) if action == "map" else tags}
+            return node, words, links
 
         nodes, terms, targets = [], [], []
         for node, words, links in index._parallel(describe, sorted(files), deadline):
             nodes.append(node)
             terms.append(words)
             targets.append(links)
-        data = graph(nodes, terms, targets, deadline, health_digests=digests if action == "health" else None)
+        if action == "trends":
+            data = trend_report(nodes, terms, tz)
+        else:
+            data = graph(nodes, terms, targets, deadline, health_digests=digests if action == "health" else None)
         if index._inventory(scoped, deadline) != (files, coverage) or settings(Path.home() / CONFIG) != env:
             return {"state": "stale"}
         return {"state": "ready", "generation": meta["generation"], "indexedAt": meta["indexed_at"],

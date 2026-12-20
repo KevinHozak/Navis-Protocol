@@ -75,6 +75,38 @@ def read(root, data, path):
     return km.knowledge_map(root, {"action": "read", "generation": data["generation"], "path": path})
 
 
+def trends(root):
+    return km.knowledge_map(root, {"action": "trends"})
+
+
+def test_trends_local_dates_terms_and_coverage(vault):
+    from datetime import datetime, timezone
+    for path, content in {
+        "Journal/2025-12-31.md": "Sleep sleep sleeping\n# Heading\n[[Canary]]\n<!-- hidden -->\n#area/self",
+        "Journal/2026-01-01.md": "Rest and budget\n# Heading\n[[Canary]]\n<!-- hidden -->\n#area/self",
+        "Journal/2026-02-30.md": "budget",
+        "Journal/undated.md": "budget",
+        "Library/unfinished.md": "~~~",
+    }.items():
+        (vault / path).write_text(content, encoding="utf8")
+    stamp = datetime(2026, 1, 1, 0, 15, tzinfo=timezone.utc).timestamp()
+    os.utime(vault / GUIDE, (stamp, stamp))
+    rebuild(vault)
+    before = snapshot(vault)
+    report = trends(vault)
+    assert report["state"] == "ready"
+    assert report["skipped"] == {"journal": 2, "library": 1}
+    rows = {n["path"]: n for n in report["nodes"]}
+    assert set(rows) == {DAY, GUIDE, TRIP, FARE, BRIDGE, ALONE, "Journal/2025-12-31.md", "Journal/2026-01-01.md"}
+    for day in ("2025-12-31", "2026-01-01"):
+        row = rows[f"Journal/{day}.md"]
+        assert row["date"] == day and row["topics"] == ["sleep"] and row["tags"] == ["#area/self"]
+    assert rows[GUIDE]["date"] == "2026-01-01" and rows[GUIDE]["folder"] == "library"
+    assert "canary" not in str(report).lower() and "Operations" not in str(report)
+    assert read(vault, report, DAY)["text"] == before[DAY].decode()
+    assert snapshot(vault) == before
+
+
 def health(root):
     return km.knowledge_map(root, {"action": "health"})
 
@@ -153,14 +185,14 @@ def test_stale_refresh_drops_old_data(vault, event):
         info = path.stat()
         path.write_bytes(b"x" * info.st_size)
         os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
-    assert health(vault) == build(vault) == {"state": "stale"}
+    assert trends(vault) == health(vault) == build(vault) == {"state": "stale"}
     assert "text" not in read(vault, old, BRIDGE)
     rebuild(vault)
     result = build(vault)
     assert result["state"] == "ready" and result["generation"] != old["generation"]
     assert "text" not in read(vault, old, GUIDE)
     if event != "same_size":
-        assert BRIDGE not in str(result) and BRIDGE not in str(health(vault))
+        assert BRIDGE not in str(result) and BRIDGE not in str(health(vault)) and BRIDGE not in str(trends(vault))
     assert all(not edge["linkedFrom"] for edge in result["edges"])
 
 
@@ -173,7 +205,7 @@ def test_sparse_unavailable_and_mismatched_root(vault):
     assert result["state"] == "ready" and len(result["nodes"]) == 1 and not result["edges"]
     assert build(vault.parent) == {"state": "unavailable"}
     (vault.parent / "state/vault-index.db").unlink()
-    assert health(vault) == build(vault) == {"state": "unavailable"}
+    assert trends(vault) == health(vault) == build(vault) == {"state": "unavailable"}
 
 
 def test_ambiguous_and_reciprocal_links():
@@ -183,7 +215,7 @@ def test_ambiguous_and_reciprocal_links():
     assert graph["edges"] == [{"a": 0, "b": 2, "linkedFrom": [0, 2], "topics": []}]
 
 
-@pytest.mark.parametrize("action", ["map", "health"])
+@pytest.mark.parametrize("action", ["map", "health", "trends"])
 def test_packaged_adapter(vault, action):
     package = vault.parent / "bundle"
     config = BACKEND.parent / "frontend/src-tauri/tauri.conf.json"
@@ -196,7 +228,7 @@ def test_packaged_adapter(vault, action):
                               input=json.dumps({"path": URL, "body": {"action": action}}),
                               text=True, capture_output=True, cwd=package, check=True,
                               env={**os.environ, "NAVIS_ROOT": str(vault)})
-    assert json.loads(response.stdout)["body"] == (health(vault) if action == "health" else build(vault))
+    assert json.loads(response.stdout)["body"] == km.knowledge_map(vault, {"action": action})
 
 
 def test_loopback_only(vault):
