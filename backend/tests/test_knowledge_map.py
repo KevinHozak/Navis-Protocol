@@ -75,6 +75,44 @@ def read(root, data, path):
     return km.knowledge_map(root, {"action": "read", "generation": data["generation"], "path": path})
 
 
+def health(root):
+    return km.knowledge_map(root, {"action": "health"})
+
+
+def test_health_findings(vault):
+    copy = "Library/Rest Guide.md"
+    (vault / copy).write_bytes((vault / GUIDE).read_bytes())
+    (vault / DENIED).write_bytes((vault / GUIDE).read_bytes())
+    (vault / BRIDGE).write_text("[[Rest Guide]]\n[[Library/hidden/canary]]\n[[Fares.MD|ok]]\n"
+                                "[[Library/Reading/Rest Guide#section]]\n`[[example]]`\n[[Rest Guide]]")
+    (vault / "Library/unfinished.md").write_text("~~~\n[[example]]")
+    rebuild(vault)
+    before = snapshot(vault)
+    report = health(vault)
+    paths = [n["path"] for n in report["nodes"]]
+    assert len(paths) == 8 and "canary" not in str(report)
+    assert report["duplicates"] == [sorted([paths.index(GUIDE), paths.index(copy)])]
+    assert {paths[i] for i in report["untagged"]} == {GUIDE, copy, BRIDGE, ALONE}
+    assert report["isolated"] == [paths.index(ALONE)]
+    assert report["skipped"] == [paths.index("Library/unfinished.md")]
+    assert sorted(report["links"], key=lambda row: row["line"]) == [
+        {"source": paths.index(BRIDGE), "line": 1, "ambiguous": True},
+        {"source": paths.index(BRIDGE), "line": 2, "ambiguous": False}]
+    assert read(vault, report, GUIDE)["state"] == "opened"
+    assert snapshot(vault) == before
+
+
+def test_health_moved_target(vault):
+    old = health(vault)
+    assert len(old["links"]) == 1
+    (vault / GUIDE).rename(vault / "Library/Moved.md")
+    assert health(vault) == {"state": "stale"}
+    rebuild(vault)
+    new = health(vault)
+    assert GUIDE not in str(new) and len(new["links"]) == 2
+    assert read(vault, old, GUIDE)["state"] == "stale"
+
+
 def test_topics_explicit_inferred_isolated_and_reads(vault):
     before = snapshot(vault)
     data = build(vault)
@@ -115,14 +153,14 @@ def test_stale_refresh_drops_old_data(vault, event):
         info = path.stat()
         path.write_bytes(b"x" * info.st_size)
         os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
-    assert build(vault) == {"state": "stale"}
+    assert health(vault) == build(vault) == {"state": "stale"}
     assert "text" not in read(vault, old, BRIDGE)
     rebuild(vault)
     result = build(vault)
     assert result["state"] == "ready" and result["generation"] != old["generation"]
     assert "text" not in read(vault, old, GUIDE)
     if event != "same_size":
-        assert BRIDGE not in str(result)
+        assert BRIDGE not in str(result) and BRIDGE not in str(health(vault))
     assert all(not edge["linkedFrom"] for edge in result["edges"])
 
 
@@ -135,7 +173,7 @@ def test_sparse_unavailable_and_mismatched_root(vault):
     assert result["state"] == "ready" and len(result["nodes"]) == 1 and not result["edges"]
     assert build(vault.parent) == {"state": "unavailable"}
     (vault.parent / "state/vault-index.db").unlink()
-    assert build(vault) == {"state": "unavailable"}
+    assert health(vault) == build(vault) == {"state": "unavailable"}
 
 
 def test_ambiguous_and_reciprocal_links():
@@ -145,7 +183,8 @@ def test_ambiguous_and_reciprocal_links():
     assert graph["edges"] == [{"a": 0, "b": 2, "linkedFrom": [0, 2], "topics": []}]
 
 
-def test_packaged_adapter(vault):
+@pytest.mark.parametrize("action", ["map", "health"])
+def test_packaged_adapter(vault, action):
     package = vault.parent / "bundle"
     config = BACKEND.parent / "frontend/src-tauri/tauri.conf.json"
     for src, dst in json.loads(config.read_text(encoding="utf8"))["bundle"]["resources"].items():
@@ -154,10 +193,10 @@ def test_packaged_adapter(vault):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((config.parent / src).read_bytes())
     response = subprocess.run([sys.executable, str(package / "backend/native_knowledge_notes.py")],
-                              input=json.dumps({"path": URL, "body": {"action": "map"}}),
+                              input=json.dumps({"path": URL, "body": {"action": action}}),
                               text=True, capture_output=True, cwd=package, check=True,
                               env={**os.environ, "NAVIS_ROOT": str(vault)})
-    assert json.loads(response.stdout)["body"] == build(vault)
+    assert json.loads(response.stdout)["body"] == (health(vault) if action == "health" else build(vault))
 
 
 def test_loopback_only(vault):
