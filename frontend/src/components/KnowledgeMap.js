@@ -1,17 +1,18 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Network, RefreshCw, X } from 'lucide-react';
+import VaultHealth from './VaultHealth';
+import { Activity, Network, RefreshCw, X } from 'lucide-react';
 import { API_BASE, apiFetch, isTauriRuntime } from '../lib/desktopApi';
 import { initial, layout, title } from '../lib/knowledgeMap.mjs';
 import TopicCanvas from './TopicCanvas';
 
 const control = 'inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 hover:border-teal-400 focus-visible:outline-teal-300';
 const messages = {
-  loading: 'Checking access and building topics locally…',
+  loading: 'Checking eligible notes locally…',
   stale: 'The Vault index is out of date. Refresh after the next index update.',
-  limit: 'The map reached its local scan limit. Try a smaller indexed scope.',
-  unavailable: 'Map unavailable. Check the local Vault index and read permissions.',
+  limit: 'The scan reached its local limit. Try a smaller indexed scope.',
+  unavailable: 'Scan unavailable. Check the local Vault index and read permissions.',
 };
 
 async function request(body) {
@@ -35,8 +36,12 @@ function Modal({ label, close, children }) {
   const ref = useRef(null);
   useEffect(() => {
     const dialog = ref.current;
+    const previous = document.activeElement;
     dialog.showModal();
-    return () => dialog.close();
+    return () => {
+      dialog.close();
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
+    };
   }, []);
   return <dialog ref={ref} aria-label={label} onCancel={e => {
     if (e.target === e.currentTarget) { e.preventDefault(); close(); }
@@ -45,7 +50,7 @@ function Modal({ label, close, children }) {
   </dialog>;
 }
 
-function Reader({ node, generation, close, invalidate }) {
+function Reader({ backLabel, node, generation, close, invalidate }) {
   const [text, setText] = useState(null);
   useEffect(() => {
     let current = true;
@@ -56,12 +61,23 @@ function Reader({ node, generation, close, invalidate }) {
     });
     return () => { current = false; };
   }, [node, generation, invalidate]);
+  const highlight = useRef(null);
+  useEffect(() => {
+    highlight.current?.scrollIntoView({ block: 'center' });
+  }, [text]);
+  let contents = text ?? 'Opening note…';
+  if (text && node.line) {
+    const lines = text.split(/\r\n|[\r\n]/);
+    const target = node.line - 1;
+    contents = <>{lines.slice(0, target).join('\n')}{target > 0 && '\n'}<mark ref={highlight}
+      className="rounded bg-amber-300/20 text-amber-100">{lines[target]}</mark>{target < lines.length - 1 && '\n'}{lines.slice(target + 1).join('\n')}</>;
+  }
   return <Modal label="Source note" close={close}>
     <div className="sticky top-0 flex items-center justify-between gap-4 bg-[#0d1420] pb-4">
       <h3 className="break-all text-teal-200">{node.path}</h3>
-      <button className={control} onClick={close}>Back to map</button>
+      <button className={control} onClick={close}>{backLabel}</button>
     </div>
-    <pre className="mx-auto max-w-3xl whitespace-pre-wrap break-words font-sans leading-7">{text ?? 'Opening note…'}</pre>
+    <pre className="mx-auto max-w-3xl whitespace-pre-wrap break-words font-sans leading-7">{contents}</pre>
   </Modal>;
 }
 
@@ -110,12 +126,11 @@ function Results({ heading, map, selected, select, open }) {
   </aside>;
 }
 
-function Explorer({ data, invalidate }) {
+function Explorer({ data, open }) {
   const heading = useRef(null);
   const [filters, setFilters] = useState(initial);
   const [revision, setRevision] = useState(0);
   const [selected, select] = useState(null);
-  const [reader, open] = useState(null);
   const map = useMemo(() => layout(data, filters), [data, filters]);
   function update(next) {
     select(null);
@@ -147,38 +162,48 @@ function Explorer({ data, invalidate }) {
       }} />
       <Results heading={heading} map={map} selected={selected} select={select} open={open} />
     </div>}
-    {reader && <Reader node={reader} generation={data.generation} close={() => open(null)} invalidate={invalidate} />}
   </>;
 }
 
-function MapWindow({ close }) {
+function VaultWindow({ close, action }) {
+  const health = action === 'health';
+  const label = health ? 'Vault health' : 'Knowledge map';
+  const [reader, open] = useState(null);
+  function refresh() {
+    open(null);
+    setData({ state: 'loading' });
+    setRevision(n => n + 1);
+  }
   const [data, setData] = useState({ state: 'loading' });
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     let current = true;
-    request({ action: 'map' }).then(result => { if (current) setData(result); });
+    request({ action }).then(result => { if (current) setData(result); });
     return () => { current = false; };
-  }, [revision]);
-  return <Modal label="Knowledge map" close={close}>
+  }, [revision, action]);
+  return <Modal label={label} close={close}>
     <header className="flex flex-wrap items-center gap-3">
       <div className="mr-auto">
-        <h2 className="text-xl font-semibold text-white">Knowledge map</h2>
+        <h2 className="text-xl font-semibold text-white">{label}</h2>
         {data.state === 'ready' && <p className="mt-1 text-xs text-slate-400">Read only · {data.scope.join(' + ')} · Indexed {new Date(data.indexedAt).toLocaleString()}{data.missing && ' · Some folders unavailable'}</p>}
       </div>
-      <button className={control} disabled={data.state === 'loading'} onClick={() => {
-        setData({ state: 'loading' }); setRevision(n => n + 1);
-      }}><RefreshCw size={15} />Refresh</button>
-      <button className={control} aria-label="Close map" onClick={close}><X size={16} /></button>
+      <button className={control} disabled={data.state === 'loading'} onClick={refresh}><RefreshCw size={15} />Refresh</button>
+      <button className={control} aria-label={health ? 'Close dashboard' : 'Close map'} onClick={close}><X size={16} /></button>
     </header>
-    {data.state === 'ready' ? <Explorer data={data} invalidate={setData} /> :
+    {data.state === 'ready' ? <>
+      {health ? <VaultHealth data={data} open={open} /> : <Explorer data={data} open={open} />}
+      {reader && <Reader node={reader} generation={data.generation} close={() => open(null)}
+        backLabel={health ? 'Back to dashboard' : 'Back to map'} invalidate={setData} />}
+    </> :
       <p role="status" className="py-16 text-center text-slate-300">{messages[data.state] || messages.unavailable}</p>}
   </Modal>;
 }
 
 export default function KnowledgeMap() {
-  const [visible, setVisible] = useState(false);
-  return <>
-    <button type="button" className={control + ' border-teal-800 text-teal-200'} onClick={() => setVisible(true)}><Network size={17} />Knowledge map</button>
-    {visible && <MapWindow close={() => setVisible(false)} />}
-  </>;
+  const [action, setAction] = useState(null);
+  return <div className="flex flex-wrap gap-2">
+    <button type="button" className={control + ' border-teal-800 text-teal-200'} onClick={() => setAction('map')}><Network size={17} />Knowledge map</button>
+    <button type="button" className={control + ' border-sky-800 text-sky-200'} onClick={() => setAction('health')}><Activity size={17} />Vault health</button>
+    {action && <VaultWindow action={action} close={() => setAction(null)} />}
+  </div>;
 }

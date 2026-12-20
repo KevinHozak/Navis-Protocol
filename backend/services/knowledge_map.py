@@ -23,24 +23,26 @@ COMMON = set("note journal library daily entry section review reviewed findings 
 
 def features(text):
     # Avoid interpreting link destinations, front matter, or code as shared subjects.
-    words, links = Counter(), set()
+    words, links = Counter(), {}
     try:
         tags = analyze(text)[0] if "area/" in text.lower() else set()
         references = False
-        for _, line in prose(text):
+        for number, line in prose(text):
             if line.strip() == "## Selected source references":
                 references = True
-            links.update(m[1].strip().removesuffix(".md").casefold() for m in LINK.finditer(line))
+            for match in LINK.finditer(line):
+                name = match[1].strip().casefold().removesuffix(".md")
+                links.setdefault(name, number)
             if references:
                 continue
             visible = INLINE.sub("", LINK.sub("", line))
             words.update(concepts(re.sub(r"https?://\S+", "", visible)))
     except ValueError:
         # An unclosed fence must not make the note or its existence disappear.
-        return [], [], []
+        return [], {}, None
     for word in COMMON:
         words.pop(word, None)
-    return [word for word, _ in words.most_common(48)], sorted(links), sorted(tags)
+    return [word for word, _ in words.most_common(48)], dict(sorted(links.items())), sorted(tags)
 
 
 def note_date(path, info, tz):
@@ -52,7 +54,26 @@ def note_date(path, info, tz):
     return datetime.fromtimestamp(info.st_mtime, tz).date().isoformat()
 
 
-def graph(nodes, terms, targets, deadline):
+def health_report(nodes, edges, digests, problems):
+    """Send only eligible source paths and line numbers, never target names or hashes."""
+    connected = {edge[key] for edge in edges for key in ("a", "b")}
+    groups = defaultdict(list)
+    isolated, untagged, skipped = [], [], []
+    for i, node in enumerate(nodes):
+        groups[digests[node["path"]]].append(i)
+        if node["tags"] is None:
+            skipped.append(i)
+            continue
+        if not node["tags"]:
+            untagged.append(i)
+        if i not in connected:
+            isolated.append(i)
+    return {"nodes": [{"path": n["path"]} for n in nodes],
+            "links": problems, "duplicates": [ids for ids in groups.values() if len(ids) > 1],
+            "untagged": untagged, "isolated": isolated, "skipped": skipped}
+
+
+def graph(nodes, terms, targets, deadline, *, health_digests=None):
     """Sparse overlap scoring. Bound postings instead of comparing every note pair."""
     names, postings = defaultdict(set), defaultdict(list)
     for i, node in enumerate(nodes):
@@ -62,12 +83,16 @@ def graph(nodes, terms, targets, deadline):
         for word in terms[i]:
             postings[word].append(i)
 
-    pairs = {}
+    pairs, problems = {}, []
     for i, links in enumerate(targets):
         index._check(deadline)
         for name in links:
             matches = names.get(name, ())
             if len(matches) != 1:
+                if health_digests is not None:
+                    problems.append({"source": i, "line": links[name], "ambiguous": bool(matches)})
+                    if len(problems) > 100000:
+                        raise VaultAccessError("inventory_limit_exceeded")
                 continue
             j = next(iter(matches))
             if i != j:
@@ -106,6 +131,8 @@ def graph(nodes, terms, targets, deadline):
     for (a, b), directions in pairs.items():
         shared = sorted(salient[a] & salient[b], key=lambda w: (len(postings[w]), w))
         edges.append({"a": a, "b": b, "topics": shared[:5], "linkedFrom": directions})
+    if health_digests is not None:
+        return health_report(nodes, edges, health_digests, problems)
     edges.sort(key=lambda e: (-len(e["topics"]), e["a"], e["b"]))
     for edge in edges:
         a, b = find(edge["a"]), find(edge["b"])
@@ -137,7 +164,7 @@ def knowledge_map(root, body):
         deadline = time.monotonic() + scan_timeout_seconds(env)
         tz = ZoneInfo(policy.timezone)
         action = body.get("action")
-        if action not in ("map", "read"):
+        if action not in ("map", "read", "health"):
             return {"state": "unavailable"}
         with index.open_generation(policy, env["NAVIS_MCP_STATE_DIR"], deadline) as (_, meta, recorded, digests):
             expected = {p: data for p, data in recorded.items() if p.split("/", 1)[0].casefold() in ROOTS}
@@ -166,14 +193,14 @@ def knowledge_map(root, body):
         def describe(path):
             text, info = snapshot(path)
             words, links, tags = features(text)
-            return {"path": path, "date": note_date(path, info, tz), "tags": tags}, words, links
+            return {"path": path, "date": note_date(path, info, tz), "tags": tags if action == "health" else tags or []}, words, links
 
         nodes, terms, targets = [], [], []
         for node, words, links in index._parallel(describe, sorted(files), deadline):
             nodes.append(node)
             terms.append(words)
             targets.append(links)
-        data = graph(nodes, terms, targets, deadline)
+        data = graph(nodes, terms, targets, deadline, health_digests=digests if action == "health" else None)
         if index._inventory(scoped, deadline) != (files, coverage) or settings(Path.home() / CONFIG) != env:
             return {"state": "stale"}
         return {"state": "ready", "generation": meta["generation"], "indexedAt": meta["indexed_at"],
