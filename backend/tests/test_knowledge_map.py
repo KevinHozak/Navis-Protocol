@@ -1,0 +1,174 @@
+"""Disposable graph, adapter and authorization tests. Never read a personal Vault."""
+import ast
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+import pytest
+
+from services import knowledge_map as km
+from services.vault_access import VaultPolicy
+from services.vault_index import rebuild_index
+
+BACKEND = Path(__file__).resolve().parents[1]
+DAY = "Journal/2026/12/2026-12-12.md"
+GUIDE = "Library/Reading/Rest Guide.md"
+TRIP = "Library/Travel/Rail travel.md"
+FARE = "Library/Travel/Fares.md"
+BRIDGE = "Library/Notes/Night train.md"
+ALONE = "Library/Craft/Pottery.md"
+DENIED = "Library/hidden/canary.md"
+URL = "/api/knowledge-notes/map"
+
+
+def snapshot(root):
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+def rebuild(root):
+    env = km.settings(Path.home() / km.CONFIG)
+    assert Path(env["NAVIS_ROOT"]) == root
+    rebuild_index(VaultPolicy.from_env(env), env["NAVIS_MCP_STATE_DIR"])
+
+
+@pytest.fixture
+def vault(tmp_path, monkeypatch):
+    root = tmp_path / "vault"
+    for name, text in {
+        DAY: "Nightly stroll for better sleep. #area/self",
+        GUIDE: "Evening walk to improve rest. Relaxation practices.",
+        TRIP: "Rail travel and ticket prices. Train timetable. #area/world",
+        FARE: "Train timetable and ticket prices. Rail travel. #area/finance",
+        BRIDGE: "Evening rest and relaxation. Train ticket prices. #area/world\n[[Reading]]\n## Selected source references\n[[Library/Reading/Rest Guide|Sleep]]",
+        ALONE: "Glazing clay ceramics\n~~~\n[[Rest Guide]]\n~~~",
+        DENIED: "secretcanary clay ceramics [[Pottery]]",
+        "Operations/other.md": "secretcanary clay ceramics",
+    }.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf8")
+    env = {"NAVIS_ROOT": str(root), "NAVIS_MCP_TIMEZONE": "UTC",
+           "NAVIS_MCP_ALLOWED_ROOTS": '["Journal","Library","Operations"]',
+           "NAVIS_MCP_DENIED_PATHS": '["Library/hidden"]',
+           "NAVIS_MCP_STATE_DIR": str(tmp_path / "state")}
+    home = tmp_path / "home"
+    config = home / km.CONFIG
+    config.parent.mkdir(parents=True)
+    config.write_text('[mcp_servers.navis_vault_readonly]\nenabled_tools=["search_vault"]\nargs='
+                      + json.dumps([str(BACKEND / "navis_vault_mcp.py")])
+                      + '\n[mcp_servers.navis_vault_readonly.env]\n'
+                      + ''.join(f'{k}={json.dumps(v)}\n' for k, v in env.items()), encoding="utf8")
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("HOME", str(home))
+    rebuild(root)
+    return root
+
+
+def build(root):
+    return km.knowledge_map(root, {"action": "map"})
+
+
+def read(root, data, path):
+    return km.knowledge_map(root, {"action": "read", "generation": data["generation"], "path": path})
+
+
+def test_topics_explicit_inferred_isolated_and_reads(vault):
+    before = snapshot(vault)
+    data = build(vault)
+    assert data["state"] == "ready"
+    paths = {n["path"]: i for i, n in enumerate(data["nodes"])}
+    assert set(paths) == {DAY, GUIDE, TRIP, FARE, BRIDGE, ALONE}
+    assert "canary" not in str(data) and "Operations" not in str(data)
+    assert data["nodes"][paths[DAY]]["date"] == "2026-12-12"
+    assert data["nodes"][paths[BRIDGE]]["tags"] == ["#area/world"]
+    assert data["nodes"][paths[GUIDE]]["tags"] == []
+    assert data["nodes"][paths[DAY]]["group"] != data["nodes"][paths[TRIP]]["group"]
+    assert len(data["clusters"]) >= 2
+    edges = {frozenset((e["a"], e["b"])): e for e in data["edges"]}
+    assert all(paths[ALONE] not in edge for edge in edges)
+    inferred = edges[frozenset((paths[GUIDE], paths[DAY]))]
+    assert not inferred["linkedFrom"] and "sleep" in inferred["topics"]
+    assert edges[frozenset((paths[BRIDGE], paths[GUIDE]))]["linkedFrom"] == [paths[BRIDGE]]
+    assert frozenset((paths[TRIP], paths[BRIDGE])) in edges
+    for path in paths:
+        assert read(vault, data, path) == {"state": "opened", "text": before[path].decode()}
+    for path in [DENIED, "Operations/other.md", "Library/../Operations/other.md"]:
+        assert "text" not in read(vault, data, path)
+    assert snapshot(vault) == before and build(vault) == data
+
+
+@pytest.mark.parametrize("event", ["removed", "excluded", "same_size"])
+def test_stale_refresh_drops_old_data(vault, event):
+    old = build(vault)
+    path = vault / BRIDGE
+    if event == "excluded":
+        config = Path.home() / km.CONFIG
+        config.write_text(config.read_text().replace(json.dumps('["Library/hidden"]'),
+                                                     json.dumps('["Library/hidden","Library/Notes"]')))
+        assert not VaultPolicy.from_env(km.settings(config)).allows(BRIDGE.split("/"))
+    elif event == "removed":
+        path.unlink()
+    else:
+        info = path.stat()
+        path.write_bytes(b"x" * info.st_size)
+        os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+    assert build(vault) == {"state": "stale"}
+    assert "text" not in read(vault, old, BRIDGE)
+    rebuild(vault)
+    result = build(vault)
+    assert result["state"] == "ready" and result["generation"] != old["generation"]
+    assert "text" not in read(vault, old, GUIDE)
+    if event != "same_size":
+        assert BRIDGE not in str(result)
+    assert all(not edge["linkedFrom"] for edge in result["edges"])
+
+
+def test_sparse_unavailable_and_mismatched_root(vault):
+    for path in vault.rglob("*.md"):
+        if path != vault / ALONE:
+            path.unlink()
+    rebuild(vault)
+    result = build(vault)
+    assert result["state"] == "ready" and len(result["nodes"]) == 1 and not result["edges"]
+    assert build(vault.parent) == {"state": "unavailable"}
+    (vault.parent / "state/vault-index.db").unlink()
+    assert build(vault) == {"state": "unavailable"}
+
+
+def test_ambiguous_and_reciprocal_links():
+    paths = ["Library/A/Book.md", "Library/B/Book.md", "Journal/entry.md"]
+    nodes = [{"path": p} for p in paths]
+    graph = km.graph(nodes, [[], [], []], [["journal/entry"], [], ["book", "library/a/book"]], time.monotonic()+5)
+    assert graph["edges"] == [{"a": 0, "b": 2, "linkedFrom": [0, 2], "topics": []}]
+
+
+def test_packaged_adapter(vault):
+    package = vault.parent / "bundle"
+    config = BACKEND.parent / "frontend/src-tauri/tauri.conf.json"
+    for src, dst in json.loads(config.read_text(encoding="utf8"))["bundle"]["resources"].items():
+        if dst.startswith("backend/services/") or dst == "backend/native_knowledge_notes.py":
+            target = package / dst
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((config.parent / src).read_bytes())
+    response = subprocess.run([sys.executable, str(package / "backend/native_knowledge_notes.py")],
+                              input=json.dumps({"path": URL, "body": {"action": "map"}}),
+                              text=True, capture_output=True, cwd=package, check=True,
+                              env={**os.environ, "NAVIS_ROOT": str(vault)})
+    assert json.loads(response.stdout)["body"] == build(vault)
+
+
+def test_loopback_only(vault):
+    from fastapi import FastAPI, HTTPException, Request
+    from fastapi.testclient import TestClient
+    app = FastAPI()
+    tree = ast.parse((BACKEND / "main.py").read_text(encoding="utf8"))
+    route = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == "get_knowledge_map")
+    scope = {"app": app, "HTTPException": HTTPException, "NAVIS_ROOT": str(vault), "Request": Request}
+    exec(compile(ast.Module(body=[route], type_ignores=[]), "main.py", "exec"), scope)
+    with TestClient(app, client=("127.0.0.1", 50000)) as local:
+        assert local.post(URL, json={"action": "map"}).json() == build(vault)
+    with TestClient(app, client=("192.0.2.1", 50000)) as remote:
+        assert remote.post(URL, json={"action": "map"}).status_code == 403
