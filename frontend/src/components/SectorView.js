@@ -21,6 +21,7 @@ import TasksBoard from './TasksBoard';
 import WarRoom from './WarRoom';
 import { apiFetch, apiUrl } from '../lib/desktopApi';
 import VaultAssetImage from './VaultAssetImage';
+import RelatedNotes from './RelatedNotes';
 import JournalEntryComposer from './JournalEntryComposer';
 import AIExperimentSettings from './AIExperimentSettings';
 import WeeklyHolocronView from './WeeklyHolocronView';
@@ -1242,8 +1243,8 @@ export default function SectorView({
         );
       }
 
-      return (
-        <div className="w-full max-w-4xl mx-auto bg-zinc-900/40 p-8 border border-white/10 rounded shadow-2xl">
+      const note = (
+        <>
           {sectorId === 'JOURNAL' && (
             <JournalEntryComposer
               key={activeEntity.id}
@@ -1264,6 +1265,14 @@ export default function SectorView({
               }
             }}
           />
+        </>
+      );
+      const source = entityPath.replaceAll('\\', '/');
+      return (
+        <div className="w-full max-w-4xl mx-auto bg-zinc-900/40 p-8 border border-white/10 rounded shadow-2xl">
+          {activeEntity.type === 'file' && /^(Journal|Library)\/.+\.md$/i.test(source)
+            ? <RelatedNotes key={source} source={source} revision={entityContent}>{note}</RelatedNotes>
+            : note}
         </div>
       );
     }

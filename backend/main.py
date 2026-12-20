@@ -761,6 +761,15 @@ class JournalEntryRequest(BaseModel):
 from services.journal_polish import JOURNAL_SECTION_HEADINGS, polish_output_emoji, format_polished_journal_entry  # noqa: F401 -- compatibility exports
 
 
+@app.post("/api/knowledge-notes/related")
+async def related_notes(body: dict, request: Request):
+    import asyncio
+    from services.discovery import discover
+    if not request.client or request.client.host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(status_code=403, detail="Local only.")
+    return await asyncio.to_thread(discover, NAVIS_ROOT, body)
+
+
 @app.post("/api/knowledge-notes/{operation}")
 async def knowledge_note(operation: str, body: dict):
     import asyncio

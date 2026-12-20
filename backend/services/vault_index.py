@@ -353,13 +353,14 @@ def _excerpt(relative, text, digest, info, offset):
             "modified_at": datetime.fromtimestamp(info.st_mtime, timezone.utc).isoformat()}
 
 
-def search_vault(policy, state_directory, arguments, *, deadline=None):
+def search_vault(policy, state_directory, arguments, *, deadline=None, discovery=None):
+    # discovery is an internal strategy, never a caller-controlled MCP argument.
     deadline = time.monotonic() + 10 if deadline is None else deadline
     _check(deadline)
     policy.require_root()
     if not isinstance(arguments, dict) or set(arguments) - {"query", "root", "limit"}:
         raise VaultAccessError("invalid_argument")
-    query = _query(arguments.get("query"))
+    query = discovery.query if discovery else _query(arguments.get("query"))
     limit, subtree = arguments.get("limit", 10), arguments.get("root")
     if (type(limit) is not int  # noqa: E721 - exact JSON scalar type required
             or not 1 <= limit <= 20):
@@ -428,7 +429,9 @@ def search_vault(policy, state_directory, arguments, *, deadline=None):
                               "generation": meta["generation"], "indexed_at": meta["indexed_at"]}
             # Literal path-prefix comparisons avoid SQL LIKE wildcard semantics.
             marker, close_marker = "\ue000" + uuid.uuid4().hex, "\ue001" + uuid.uuid4().hex
-            db.create_function("within_root", 1, lambda relative: int(not subtree or _under(relative.split("/"), subtree)))
+            db.create_function("within_root", 1, lambda relative: int(
+                discovery.includes(relative) if discovery else not subtree or _under(relative.split("/"), subtree)
+            ))
             matches = db.execute(
                 "SELECT path, content, highlight(notes, 1, ?, ?) FROM notes WHERE notes MATCH ? "
                 "AND within_root(path) "
@@ -454,6 +457,9 @@ def search_vault(policy, state_directory, arguments, *, deadline=None):
                 offset = highlighted.find(marker)
                 if offset < 0 or marker in text or close_marker in text or not text.startswith(highlighted[:offset]):
                     raise VaultAccessError("index_unavailable")
+                if discovery:
+                    discovery.consider(relative, text, digest, deadline)
+                    continue
                 item = _excerpt(relative, text, digest, info, offset)
                 candidate = {"status": "ok", "data": {"matches": data + [item]},
                              "coverage": index_coverage, "truncated": truncated, "continuation": None}
@@ -469,6 +475,9 @@ def search_vault(policy, state_directory, arguments, *, deadline=None):
                 raise VaultAccessError("index_stale")
             if subtree is not None and _scope_policy(policy, subtree, deadline).allowed != validation_policy.allowed:
                 raise VaultAccessError("index_stale")
+            if discovery:
+                _check(deadline)
+                return discovery.results()
             result = {"status": "ok", "data": {"matches": data},
                       "coverage": index_coverage, "truncated": truncated, "continuation": None}
             if len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > MAX_DATA_BYTES or (matches and not data):

@@ -1,4 +1,5 @@
 "use client";
+import RelatedNotes from './RelatedNotes';
 import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { apiFetch } from '@/lib/desktopApi';
@@ -56,7 +57,9 @@ export default function KnowledgeNoteComposer({ candidates = [] }) {
       <button type="button" onClick={load} disabled={busy || !paths.trim()} className="rounded border border-cyan-400/30 px-3 py-2 text-sm text-cyan-300 disabled:opacity-40">{busy ? 'Working…' : 'Load selected sources'}</button>
       {sources && <>
         {sources.map((source, i) => <details open key={source.path} className="text-sm text-white/70"><summary>[{i + 1}] {source.path}</summary><pre className="max-h-64 overflow-auto whitespace-pre-wrap p-2">{source.content}</pre></details>)}
+        <RelatedNotes>
         {Object.entries(labels).map(([key,label]) => <label key={key} className="block text-sm text-white/70">{label}<textarea value={fields[key]} onChange={e => { setFields(previous => ({...previous, [key]: e.target.value})); if (key === 'question' && !filenameEdited) setFilename(suggestedFilename(e.target.value)); setReceipt(''); }} disabled={busy} rows={key === 'findings' ? 5 : 2} maxLength={10000} className="mt-1 w-full rounded border border-white/10 bg-zinc-900 p-2 text-white" /></label>)}
+        </RelatedNotes>
         <label className="block text-sm text-white/70">Destination<select value={destination} onChange={e => { setDestination(e.target.value); setReceipt(''); }} disabled={busy} className="ml-2 rounded bg-zinc-900 p-2"><option>Library/Notes</option><option>Library/Knowledge Notes</option></select></label>
         <label className="block text-sm text-white/70">Filename (letters, numbers, hyphens or underscores)<input value={filename} onChange={e => { setFilename(e.target.value); setFilenameEdited(true); setReceipt(''); }} disabled={busy} maxLength={80} className="mt-1 w-full rounded border border-white/10 bg-zinc-900 p-2" /></label>
         <p className="text-xs text-white/50">References are retained with source digests. Sources are rechecked before saving; existing notes are never overwritten.</p>

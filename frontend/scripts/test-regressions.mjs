@@ -30,6 +30,7 @@ const scripts = [
   'test-operation-outcomes.cjs',
   'test-holocron-evidence.cjs',
   'test-journey-simplifications.cjs',
+  'test-related-notes.cjs',
   'test-journal-calendar.cjs',
   'test-journal-save-verification.cjs',
   'test-refresh-freshness.cjs',

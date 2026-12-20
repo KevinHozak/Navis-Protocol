@@ -6,7 +6,6 @@ import sqlite3
 import stat
 import sys
 import time
-import tomllib
 
 BACKEND = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
@@ -15,24 +14,11 @@ if __name__ == "__main__":
 from services import vault_index as index
 from services.vault_access import VaultAccessError, VaultPolicy
 from services.vault_limits import scan_timeout_seconds
+from services.vault_settings import settings as read_settings
 
 
 def settings(config):
-    # Never execute commands from TOML or inherit a different process's Vault defaults.
-    with config.open("rb") as stream:
-        server = tomllib.load(stream)["mcp_servers"]["navis_vault_readonly"]
-    env = server["env"]
-    if (server.get("enabled", True) is not True
-            or "search_vault" not in server.get("enabled_tools", ())
-            or "search_vault" in server.get("disabled_tools", ())
-            or server.get("env_vars")
-            or server.get("args") != [str(BACKEND / "navis_vault_mcp.py")]
-            or env.get("NAVIS_MCP_ENABLE_JOURNAL_APPEND", "0") != "0"
-            or not env.get("NAVIS_MCP_ALLOWED_ROOTS")):
-        raise VaultAccessError("invalid_configuration")
-    return {key: env[key] for key in (
-        "NAVIS_ROOT", "NAVIS_MCP_TIMEZONE", "NAVIS_MCP_ALLOWED_ROOTS", "NAVIS_MCP_DENIED_PATHS",
-        "NAVIS_MCP_STATE_DIR", "NAVIS_MCP_SCAN_TIMEOUT_SECONDS") if key in env}
+    return read_settings(config, backend=BACKEND)
 
 
 def unchanged(policy, state, deadline):

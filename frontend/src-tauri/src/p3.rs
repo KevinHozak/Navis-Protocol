@@ -80,6 +80,13 @@ fn python_mutation(backend: &std::path::Path, path: &str, body: Option<Value>, s
             command.env(key, value);
         }
     }
+    if path == "/api/knowledge-notes/related" {
+        for key in ["USERPROFILE", "HOME"] {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+    }
     if script == "native_projects.py" {
         for key in ["GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"] {
             if let Ok(value) = std::env::var(key) {
