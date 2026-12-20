@@ -53,6 +53,44 @@ produce an error. Reads never create them. Root replacement or disappearance
 fails closed. Restore the original root to recover, or restart to accept a
 deliberately changed root identity/configuration.
 
+## Automatic refresh on Windows
+
+The separate local operator can maintain the private index while you are signed in.
+The MCP server stays read-only. It never schedules jobs or rebuilds during a search.
+From the Navis-Protocol root, check the operator once before registering the task.
+
+```powershell
+& .tools/mcp-venv/Scripts/python.exe -I -B backend/scripts/refresh_vault_index.py
+& .\backend\scripts\register_vault_index_refresh.ps1
+```
+
+The operator reads the navis_vault_readonly entry in the current Windows user's
+`~/.codex/config.toml`. It requires an explicit root allowlist, search enabled,
+journal append disabled and the local backend script as the configured argument.
+It uses the existing access policy, exclusions, state location and scan timeout.
+It never launches a command from that config or emits note names or text.
+The check inventories permitted files and compares metadata and content digests,
+including edits that retain size and modification time. A current generation is
+left alone. Changed or missing generations go through the same atomic rebuild
+as the manual command. A failed check or rebuild returns a nonzero exit code.
+The next scheduled run tries again. The check and build each have a scan budget.
+
+The installer creates **Navis Vault MCP Index Refresh** under the signed-in user
+with least privilege and no stored password. It runs every five minutes, skips
+overlap and does not wake the computer. It never replaces an existing task.
+Keep this checkout and its MCP environment available. Edits can still produce
+`index_stale` until the next successful run. Run the first command above for an
+immediate refresh. For a corrupt index use the explicit rebuild below.
+
+```powershell
+Get-ScheduledTaskInfo -TaskName 'Navis Vault MCP Index Refresh'
+Disable-ScheduledTask -TaskName 'Navis Vault MCP Index Refresh'
+```
+
+Use the second command only to pause automatic maintenance. Re-enable it with
+`Enable-ScheduledTask` using the same task name. Test with
+`.tools/mcp-venv/Scripts/python.exe -B -m pytest backend/tests/test_vault_auto_refresh.py -q`.
+
 ## Build and refresh the private search index
 
 Run the operator command explicitly, using the same roots/exclusions as the MCP
