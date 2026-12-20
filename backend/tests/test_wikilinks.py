@@ -156,7 +156,83 @@ def test_open_requires_existing_authorized_link(vault):
         assert links.wikilinks(vault, {"action": "open", "source": DAY, "target": target}) == {"state": "unavailable"}
 
 
-def test_packaged_adapter(vault):
+def history(root, selected=None, **filters):
+    return links.wikilinks(root, {"action": "history-preview" if selected is None else "history-apply",
+                                  "selected": selected, "filters": filters})
+
+
+def test_history_selection_and_replay(vault):
+    before = snapshot(vault)
+    batch = history(vault)
+    assert batch["state"] == "ready" and batch["total"] == 4
+    assert HIDDEN not in str(batch) and "secretcanary" not in str(batch)
+    options = batch["options"]
+    pairs = [o for o in options if "tag" not in o]
+    assert len(pairs) == 2
+    pair = next(o for o in pairs if o["notes"][1]["path"] == GUIDE)
+    tag = next(o for o in options if o["notes"][0]["path"] == DAY and o.get("tag") == "#area/self")
+    assert any(o.get("tag") == "#area/self" and o["notes"][0]["path"] == GUIDE for o in options)
+    assert snapshot(vault) == before
+    assert history(vault, [])["state"] == "invalid"
+    assert history(vault, [tag["id"], "unknown"])["state"] == "changed"
+    assert snapshot(vault) == before
+    approved = [tag["id"], pair["id"]]
+    assert history(vault, approved) == {"state": "saved", "files": sorted([DAY, GUIDE]), "count": 2}
+    after = snapshot(vault)
+    assert after[DAY] == before[DAY] + b"\r\n\r\n#area/self\r\n" + pair["notes"][0]["append"].encode()
+    assert after[GUIDE] == before[GUIDE] + pair["notes"][1]["append"].encode()
+    assert {p for p in before if before[p] != after[p]} == {DAY, GUIDE}
+    assert history(vault, approved)["state"] == "stale"
+    rebuild(vault)
+    assert history(vault, approved)["state"] == "changed"
+    assert not any(o.get("tag") == "#area/self" and o["notes"][0]["path"] == DAY
+                   for o in history(vault)["options"])
+    assert snapshot(vault) == after
+
+
+def test_history_filters_and_pages(vault):
+    for i in range(7):
+        (vault / f"Library/Test{i}.md").write_text("~~~" if i == 1 else "quiet")
+    rebuild(vault)
+    first = history(vault, query="TEST", folder="Library")
+    assert len(first["rows"]) == 5 and first["more"] and first["rows"][1]["skipped"]
+    second = history(vault, query="Test", after=first["rows"][-1]["path"])
+    assert len(second["rows"]) == 2 and not second["more"]
+    assert history(vault, folder="Journal", end="2026-12-11")["total"] == 0
+    day = history(vault, folder="Journal", start="2026-12-12", end="2026-12-12")
+    assert day["total"] == 1 and day["rows"][0]["path"] == DAY
+    assert any(GUIDE in str(o) for o in day["options"])
+
+
+@pytest.mark.parametrize("event", ["deny", "changed", "failure", "concurrent"])
+def test_history_recheck_and_rollback(vault, monkeypatch, event):
+    key = next(o["id"] for o in history(vault)["options"] if len(o["notes"]) == 2 and GUIDE in str(o))
+    if event == "deny":
+        config = Path.home() / links.CONFIG
+        config.write_text(config.read_text().replace("Library/Hidden", "Library/Reading"))
+    elif event == "changed":
+        (vault / GUIDE).write_bytes(b"edited")
+    else:
+        real = links.atomic_bytes
+
+        def fail(path, data):
+            if path == vault / GUIDE:
+                if event == "concurrent":
+                    (vault / DAY).write_bytes(b"another editor")
+                raise OSError("fixture")
+            real(path, data)
+
+        monkeypatch.setattr(links, "atomic_bytes", fail)
+    before = snapshot(vault)
+    result = history(vault, [key])
+    assert result["state"] == {"failure": "skipped", "concurrent": "partial"}.get(event, "stale")
+    if event == "concurrent":
+        before[DAY] = b"another editor"
+    assert snapshot(vault) == before
+
+
+@pytest.mark.parametrize("action", ["preview", "history-preview"])
+def test_packaged_adapter(vault, action):
     package = vault.parent / "bundle"
     config = BACKEND.parent / "frontend/src-tauri/tauri.conf.json"
     for src, dst in json.loads(config.read_text(encoding="utf8"))["bundle"]["resources"].items():
@@ -165,7 +241,7 @@ def test_packaged_adapter(vault):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes((config.parent / src).read_bytes())
     result = subprocess.run([sys.executable, str(package / "backend/native_knowledge_notes.py")],
-                            input=json.dumps({"path": ENDPOINT, "body": {"source": GUIDE, "action": "preview"}}),
+                            input=json.dumps({"path": ENDPOINT, "body": {"source": GUIDE, "action": action}}),
                             cwd=package, env={**os.environ, "NAVIS_ROOT": str(vault)}, text=True,
                             capture_output=True, check=True)
     assert json.loads(result.stdout)["body"]["state"] == "ready"

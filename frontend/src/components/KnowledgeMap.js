@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import HistoricalReview from './HistoricalReview';
 import VaultHealth from './VaultHealth';
-import { Activity, Network, RefreshCw, X } from 'lucide-react';
+import { Activity, History, Network, RefreshCw, X } from 'lucide-react';
 import { API_BASE, apiFetch, isTauriRuntime } from '../lib/desktopApi';
 import { initial, layout, title } from '../lib/knowledgeMap.mjs';
 import TopicCanvas from './TopicCanvas';
@@ -23,13 +24,14 @@ async function request(body) {
       if (!local(location.hostname) || !local(endpoint.hostname) ||
           !['http:', 'https:'].includes(endpoint.protocol)) throw new Error();
     }
-    const response = await apiFetch('/api/knowledge-notes/map', {
+    const endpoint = body.action.startsWith('history-') ? '/api/knowledge-notes/wikilinks' : '/api/knowledge-notes/map';
+    const response = await apiFetch(endpoint, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body), redirect: 'error', cache: 'no-store',
     });
     if (response.ok) return await response.json();
   } catch { /* Never expose local paths from transport errors. */ }
-  return { state: 'unavailable' };
+  return { state: body.action === 'history-apply' ? 'uncertain' : 'unavailable' };
 }
 
 function Modal({ label, close, children }) {
@@ -201,9 +203,16 @@ function VaultWindow({ close, action }) {
 
 export default function KnowledgeMap() {
   const [action, setAction] = useState(null);
+  const saving = useRef(false);
+  function close() {
+    if (!saving.current) setAction(null);
+  }
   return <div className="flex flex-wrap gap-2">
     <button type="button" className={control + ' border-teal-800 text-teal-200'} onClick={() => setAction('map')}><Network size={17} />Knowledge map</button>
     <button type="button" className={control + ' border-sky-800 text-sky-200'} onClick={() => setAction('health')}><Activity size={17} />Vault health</button>
-    {action && <VaultWindow action={action} close={() => setAction(null)} />}
+    <button type="button" className={control + ' border-violet-800 text-violet-200'} onClick={() => setAction('history')}><History size={17} />Enrich existing notes</button>
+    {action === 'history' ? <Modal label="Enrich existing notes" close={close}>
+      <HistoricalReview request={request} close={close} saving={saving} />
+    </Modal> : action && <VaultWindow action={action} close={close} />}
   </div>;
 }
