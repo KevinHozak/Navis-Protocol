@@ -206,24 +206,28 @@ def apply_pair(policy, env, body):
                 if len(updated) > MAX_FILE_BYTES:
                     return {"state": "unavailable"}
                 changes.append((note.path, original, updated))
-        written = []
-        try:
-            for path, original, updated in changes:
-                verify(policy, env, expected)
-                atomic_bytes(policy.resolve(_path_input(path)), updated)
-                expected[path] = sha256(updated).hexdigest()
-                written.append((path, original))
+        return write_review(policy, env, expected, changes)
+
+
+def write_review(policy, env, expected, changes):
+    written = []
+    try:
+        for path, original, updated in changes:
             verify(policy, env, expected)
-        except (OSError, ValueError, VaultAccessError, KeyError, TypeError):
-            # Do not overwrite a concurrent edit or touch a now-excluded file.
-            for path, original in reversed(written):
-                try:
-                    verify(policy, env, {path: expected[path]})
-                    atomic_bytes(policy.resolve(_path_input(path)), original)
-                except (OSError, ValueError, VaultAccessError, KeyError, TypeError):
-                    return {"state": "partial"}
-            return {"state": "skipped"}
-        return {"state": "saved"}
+            atomic_bytes(policy.resolve(_path_input(path)), updated)
+            expected[path] = sha256(updated).hexdigest()
+            written.append((path, original))
+        verify(policy, env, expected)
+    except (OSError, ValueError, VaultAccessError, KeyError, TypeError):
+        # Do not overwrite a concurrent edit or touch a now-excluded file.
+        for path, original in reversed(written):
+            try:
+                verify(policy, env, {path: expected[path]})
+                atomic_bytes(policy.resolve(_path_input(path)), original)
+            except (OSError, ValueError, VaultAccessError, KeyError, TypeError):
+                return {"state": "partial"}
+        return {"state": "skipped"}
+    return {"state": "saved"}
 
 
 def wikilinks(root, body):
@@ -234,6 +238,9 @@ def wikilinks(root, body):
         policy = VaultPolicy.from_env(env)
         deadline = time.monotonic() + scan_timeout_seconds(env)
         action = body["action"]
+        if action in ("history-preview", "history-apply"):
+            from services.enrichment import enrich
+            return enrich(policy, env, body)
         if action == "apply":
             return apply_pair(policy, env, body)
         source = read(policy, body["source"])
@@ -262,6 +269,8 @@ def wikilinks(root, body):
         verify(policy, env, {source.path: source.digest})
         return {"state": "ready" if pairs else "empty", "pairs": pairs}
     except VaultAccessError as exc:
+        if exc.code in ("deadline_exceeded", "inventory_limit_exceeded"):
+            return {"state": "limit"}
         if exc.code == "index_stale":
             return {"state": "stale"}
         return {"state": "changed" if exc.code == "source_changed" else "unavailable"}
