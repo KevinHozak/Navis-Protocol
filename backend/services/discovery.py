@@ -48,7 +48,7 @@ class Discovery:
         name = relative.casefold()
         return name != self.source and name.startswith(("journal/", "library/"))
 
-    def consider(self, path, text, digest, deadline):
+    def consider(self, path, text, digest, deadline, files=None):
         if digest == self.active_digest or digest in self.matches:
             return
         best = 1

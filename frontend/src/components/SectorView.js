@@ -22,6 +22,7 @@ import WarRoom from './WarRoom';
 import { apiFetch, apiUrl } from '../lib/desktopApi';
 import VaultAssetImage from './VaultAssetImage';
 import RelatedNotes from './RelatedNotes';
+import WikilinkReview from './WikilinkReview';
 import JournalEntryComposer from './JournalEntryComposer';
 import AIExperimentSettings from './AIExperimentSettings';
 import WeeklyHolocronView from './WeeklyHolocronView';
@@ -142,6 +143,7 @@ export default function SectorView({
   journalEntryDraft,
   journalEntryReceipt,
   onRefreshStatus,
+  onRefreshNote,
   onMissionClick,
   onOpenBestiary,
   onOpenJournal,
@@ -1243,6 +1245,9 @@ export default function SectorView({
         );
       }
 
+      const source = entityPath.replaceAll('\\', '/');
+      const eligible = activeEntity.type === 'file' && /^(Journal|Library)\/.+\.md$/i.test(source);
+      const Renderer = eligible ? WikilinkReview : MarkdownRenderer;
       const note = (
         <>
           {sectorId === 'JOURNAL' && (
@@ -1255,7 +1260,9 @@ export default function SectorView({
               savedReceipt={journalEntryReceipt}
             />
           )}
-          <MarkdownRenderer 
+          <Renderer
+            source={source}
+            onRefresh={onRefreshNote}
             key={activeEntity.id}
             content={entityContent} 
             onToggleCheckbox={onToggleCheckbox} 
@@ -1267,10 +1274,9 @@ export default function SectorView({
           />
         </>
       );
-      const source = entityPath.replaceAll('\\', '/');
       return (
         <div className="w-full max-w-4xl mx-auto bg-zinc-900/40 p-8 border border-white/10 rounded shadow-2xl">
-          {activeEntity.type === 'file' && /^(Journal|Library)\/.+\.md$/i.test(source)
+          {eligible
             ? <RelatedNotes key={source} source={source} revision={entityContent}>{note}</RelatedNotes>
             : note}
         </div>

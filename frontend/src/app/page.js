@@ -829,6 +829,7 @@ export default function Home() {
                 journalEntryDraft={journalSaveReceipt && !journalSaveReceipt.verified && journalSaveReceipt.path === activeEntity?.id ? journalSaveReceipt.request : null}
                 journalEntryReceipt={journalSaveReceipt?.path === activeEntity?.id ? journalSaveReceipt : null}
                 onRefreshStatus={refreshStatus}
+                onRefreshNote={refreshActiveEntityContent}
                 onMissionClick={handleMissionClick}
                 onOpenJournal={(path, day) => {
                   const chronicle = pillars.find(p => p.sectors?.some(s => s.id === 'JOURNAL'));
