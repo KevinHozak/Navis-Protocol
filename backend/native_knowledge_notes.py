@@ -10,6 +10,9 @@ try:
     body = request.get("body", {})
     if request.get("path") == "/api/knowledge-notes/sources":
         result = selected_sources(os.environ["NAVIS_ROOT"], body.get("paths"))
+    elif request.get("path") == "/api/knowledge-notes/related":
+        from services.discovery import discover
+        result = discover(os.environ["NAVIS_ROOT"], body)
     elif request.get("path") == "/api/knowledge-notes/save":
         result = save(os.environ["NAVIS_ROOT"], body)
     else:

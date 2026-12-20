@@ -12,7 +12,7 @@ function component(name, apiFetch) {
       transform: { react: { runtime: 'classic' } }, target: 'es2020' }, module: { type: 'commonjs' },
   }).code;
   vm.runInNewContext(code, { React, module, exports: module.exports, console,
-    require: id => id === 'react' ? React : id === 'framer-motion' ? { motion: { div: 'div' } } : { apiFetch },
+    require: id => id === './RelatedNotes' ? component('RelatedNotes', apiFetch) : id === 'react' ? React : id === 'framer-motion' ? { motion: { div: 'div' } } : { apiFetch },
   });
   return module.exports.default;
 }
