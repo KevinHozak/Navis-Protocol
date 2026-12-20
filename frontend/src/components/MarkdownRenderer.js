@@ -29,7 +29,7 @@ const extractText = (node) => {
   return '';
 };
 
-export default function MarkdownRenderer({ content = '', onToggleCheckbox, onHopLink }) {
+export default function MarkdownRenderer({ content = '', onToggleCheckbox, onHopLink, onWikilink }) {
   const [optimisticOverrides, setOptimisticOverrides] = useState({});
 
   const pendingRef = useRef(false);
@@ -44,6 +44,7 @@ export default function MarkdownRenderer({ content = '', onToggleCheckbox, onHop
   const [saveMessage, setSaveMessage] = useState('');
 
   // Custom components to style the output with sci-fi theme
+  const targets = [];
   const components = {
     img: ({ node, ...props }) => {
       let src = props.src;
@@ -212,6 +213,12 @@ export default function MarkdownRenderer({ content = '', onToggleCheckbox, onHop
       <td {...props} className="px-4 py-3 bg-zinc-950/40 text-[12px] font-medium" />
     ),
     a: ({ node, ...props }) => {
+      const index = props.href?.match(/^hop:\/\/wikilink\/(\d+)$/)?.[1];
+      const link = targets[index];
+      if (link && onWikilink) {
+        return <button type="button" className="text-cyan-300 underline underline-offset-2"
+          onClick={() => onWikilink(link.path)}>{link.label}</button>;
+      }
       if (props.href && props.href.startsWith('hop://')) {
         const { href, target, ...restProps } = props;
         return (
@@ -264,6 +271,13 @@ export default function MarkdownRenderer({ content = '', onToggleCheckbox, onHop
   // [[Page Name]] -> [Page Name](hop://Page Name)
   // [[Page Name|Alias]] -> [Alias](hop://Page Name)
   const processedContent = content.replace(/\[\[([^\]]+)\]\]/g, (match, inner) => {
+    const [destination, label] = inner.split('|');
+    const path = destination.split('#')[0].trim();
+    if (onWikilink && path && !path.includes(':') && !path.includes('\\') &&
+        (/^(Journal|Library)\//.test(path) || !path.includes('/'))) {
+      const index = targets.push({ path, label: label || destination }) - 1;
+      return '[Note](hop://wikilink/' + index + ')';
+    }
     if (inner.includes('|')) {
       const parts = inner.split('|');
       const alias = parts.pop();

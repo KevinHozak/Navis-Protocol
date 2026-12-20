@@ -80,7 +80,7 @@ fn python_mutation(backend: &std::path::Path, path: &str, body: Option<Value>, s
             command.env(key, value);
         }
     }
-    if path == "/api/knowledge-notes/related" {
+    if matches!(path, "/api/knowledge-notes/related" | "/api/knowledge-notes/wikilinks") {
         for key in ["USERPROFILE", "HOME"] {
             if let Some(value) = std::env::var_os(key) {
                 command.env(key, value);

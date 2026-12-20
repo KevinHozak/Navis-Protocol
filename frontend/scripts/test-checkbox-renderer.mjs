@@ -62,3 +62,60 @@ assert.equal(tree.root.findAllByType('input')[0].props.checked, true);
 assert.match(tree.root.findByProps({role: 'status'}).children[0], /retry/);
 await act(async () => tree.unmount());
 console.log('Checkbox renderer pending feedback, rapid input, refresh, confirmation and failure reconciliation passed.');
+
+// Run wikilink approvals through the real Markdown renderer and mock only the local transport.
+const reviewCode = swc.transformSync(await readFile(new URL('../src/components/WikilinkReview.js', import.meta.url), 'utf8'), {
+  filename: 'WikilinkReview.js', jsc: { parser: { syntax: 'ecmascript', jsx: true },
+    transform: { react: { runtime: 'classic' } }, target: 'es2020' }, module: { type: 'commonjs' },
+}).code;
+const reviewExports = {};
+const journal = 'Journal/2026/12/2026-12-12.md';
+const target = 'Library/Reading/Rest Guide (revised)';
+const pair = { date: '2026-12-12', topics: ['walk', 'sleep', 'evening'], ambiguous: true,
+  notes: [{ path: journal, line: 2, excerpt: 'Night walk', append: '[[' + target + ']]' },
+    { path: target + '.md', line: 5, excerpt: 'Evening walk', append: '' }] };
+const actions = [];
+let refreshed;
+let opened = false;
+async function transport(path, options) {
+  assert.equal(path, '/api/knowledge-notes/wikilinks');
+  const body = JSON.parse(options.body);
+  actions.push(body);
+  const response = body.action === 'preview' ? { state: 'ready', pairs: [pair] }
+    : body.action === 'apply' ? { state: 'saved' }
+    : { state: 'opened', path: pair.notes[1].path, text: 'Target passage' };
+  return { ok: true, json: async () => response };
+}
+vm.runInNewContext(reviewCode, { React, console, exports: reviewExports,
+  require: id => id === 'react' ? React : id === './MarkdownRenderer' ? Renderer
+    : id === 'framer-motion' ? { motion: { article: 'article' } }
+    : { isTauriRuntime: () => true, apiFetch: transport } });
+const review = content => React.createElement(reviewExports.default, {
+  content, source: journal, onRefresh: path => { refreshed = path; },
+});
+const click = async label => act(async () => {
+  const button = tree.root.findAllByType('button').find(node => node.children.join('') === label);
+  assert.ok(button, label);
+  await button.props.onClick();
+});
+await act(async () => {
+  tree = TestRenderer.create(review('Fixture'), { createNodeMock: () => ({ showModal() { opened = true; } }) });
+});
+assert.equal(actions.length, 0);
+await click('Review wikilinks');
+assert.match(JSON.stringify(tree.toJSON()), /Duplicate title/);
+await click('Dismiss proposals');
+assert.deepEqual(actions.map(x => x.action), ['preview']);
+await click('Review wikilinks');
+await click('Apply this pair');
+assert.deepEqual(actions.at(-1).accepted, pair.notes);
+assert.equal(refreshed, journal);
+await act(async () => tree.update(review('- [[' + target + ']]')));
+await click(target);
+assert.equal(actions.at(-1).target, target);
+assert.equal(opened, true);
+assert.match(JSON.stringify(tree.toJSON()), /Target passage/);
+await act(async () => tree.root.findByType('dialog').props.onClose());
+assert.equal(tree.root.findAllByType('dialog').length, 0);
+await act(async () => tree.unmount());
+console.log('Wikilink review, dismissal, exact approval and Markdown navigation passed.');

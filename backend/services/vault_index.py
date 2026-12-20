@@ -458,7 +458,7 @@ def search_vault(policy, state_directory, arguments, *, deadline=None, discovery
                 if offset < 0 or marker in text or close_marker in text or not text.startswith(highlighted[:offset]):
                     raise VaultAccessError("index_unavailable")
                 if discovery:
-                    discovery.consider(relative, text, digest, deadline)
+                    discovery.consider(relative, text, digest, deadline, files)
                     continue
                 item = _excerpt(relative, text, digest, info, offset)
                 candidate = {"status": "ok", "data": {"matches": data + [item]},
