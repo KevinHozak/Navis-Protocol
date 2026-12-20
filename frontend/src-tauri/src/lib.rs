@@ -213,7 +213,7 @@ async fn vault_request(
             Ok(vault::ApiResponse {status: result.status, body: result.body, text: result.text})
         }).await.map_err(|error| error.to_string())?;
     }
-    if method.as_deref() == Some("POST") && matches!(path.as_str(), "/api/knowledge-notes/sources" | "/api/knowledge-notes/save" | "/api/knowledge-notes/related" | "/api/knowledge-notes/wikilinks" | "/api/knowledge-notes/area-tags") {
+    if method.as_deref() == Some("POST") && matches!(path.as_str(), "/api/knowledge-notes/sources" | "/api/knowledge-notes/save" | "/api/knowledge-notes/related" | "/api/knowledge-notes/wikilinks" | "/api/knowledge-notes/area-tags" | "/api/knowledge-notes/map") {
         let backend = operations::backend_root(&app)?;
         return tauri::async_runtime::spawn_blocking(move || {
             let result = p3::knowledge_note_request(&backend, &path, body)?;
