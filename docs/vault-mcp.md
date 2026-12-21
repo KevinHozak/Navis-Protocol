@@ -1,5 +1,6 @@
 # Standalone Vault MCP server
 
+For synthetic and opt-in live benchmarks, see [Compare Vault knowledge features](vault-assessment.md).
 For reviewed links, filename escaping and link health, see [Vault wikilinks](vault-wikilinks.md).
 For historical dates, coverage and provenance, see [Date choices in Topic trends](vault-trend-dates.md).
 For the optional CPU similarity experiment, see [Local semantic pilot](vault-semantic.md).
