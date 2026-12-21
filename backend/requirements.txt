@@ -4,6 +4,7 @@ pydantic==2.13.4
 python-multipart==0.0.9
 pystray==0.19.5
 Pillow==12.2.0
+pypdfium2==5.15.2
 google-genai==1.2.0
 ruff==0.4.5
 google-antigravity==0.1.3

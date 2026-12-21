@@ -196,6 +196,12 @@ def knowledge_map(root, body):
         deadline = time.monotonic() + scan_timeout_seconds(env)
         tz = ZoneInfo(policy.timezone)
         action = body.get("action")
+        if action == "documents":
+            from services.documents import documents
+            result = documents(policy, env["NAVIS_MCP_STATE_DIR"], body, deadline)
+            if settings(Path.home() / CONFIG) != env:
+                return {"state": "stale"}
+            return result
         if action not in ("map", "read", "health", "trends"):
             return {"state": "unavailable"}
         with index.open_generation(policy, env["NAVIS_MCP_STATE_DIR"], deadline) as (db, meta, recorded, digests):

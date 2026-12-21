@@ -1,5 +1,7 @@
 # Standalone Vault MCP server
 
+For local PDF and text extraction, see [Library document search](vault-documents.md).
+
 S017–S019 implement a local **stdio** process, independent of Obsidian, FastAPI and
 the Tauri application. Advertised tools are `read_note`, `search_vault`,
 `get_journal_range` and `get_mission`. The S020

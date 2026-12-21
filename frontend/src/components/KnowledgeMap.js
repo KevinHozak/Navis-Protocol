@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import DocumentSearch from './DocumentSearch';
 import TopicTrends from './TopicTrends';
 import HistoricalReview from './HistoricalReview';
 import VaultHealth from './VaultHealth';
@@ -215,7 +216,10 @@ export default function KnowledgeMap() {
     <button type="button" className={control + ' border-cyan-800 text-cyan-200'} onClick={() => setAction('trends')}><TrendingUp size={17} />Topic trends</button>
     <button type="button" className={control + ' border-sky-800 text-sky-200'} onClick={() => setAction('health')}><Activity size={17} />Vault health</button>
     <button type="button" className={control + ' border-violet-800 text-violet-200'} onClick={() => setAction('history')}><History size={17} />Enrich existing notes</button>
-    {action === 'history' ? <Modal label="Enrich existing notes" close={close}>
+    <button type="button" className={control} onClick={() => setAction('documents')}>Document search</button>
+    {action === 'documents' ? <Modal label="Document search" close={close}>
+      <DocumentSearch request={request} close={close} control={control} />
+    </Modal> : action === 'history' ? <Modal label="Enrich existing notes" close={close}>
       <HistoricalReview request={request} close={close} saving={saving} />
     </Modal> : action && <VaultWindow action={action} close={close} />}
   </div>;
