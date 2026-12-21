@@ -16,6 +16,7 @@ from services.vault_access import VaultAccessError, VaultPolicy, _path_input, _s
 from services.vault_limits import scan_timeout_seconds
 from services.vault_settings import settings
 from services.knowledge_text import LINK, matching_lines
+from services.link_targets import Catalog, form
 from services.wikilinks import CONFIG
 
 ROOTS = ("journal", "library")
@@ -30,7 +31,7 @@ def features(text, *, trends=False):
         tags = analyze(text)[0] if "area/" in text.lower() else set()
         for number, line, scoring in matching_lines(text, trends=trends):
             for match in LINK.finditer(line):
-                name = match[1].strip().casefold().removesuffix(".md")
+                name = match[1].strip().casefold() + ("|" if match[2] is not None else "")
                 links.setdefault(name, number)
             words.update(concepts(scoring))
     except ValueError:
@@ -90,6 +91,7 @@ def health_report(nodes, edges, digests, problems):
             untagged.append(i)
         if i not in connected:
             isolated.append(i)
+    problems.sort(key=lambda item: (item["source"], item["line"]))
     return {"nodes": [{"path": n["path"]} for n in nodes],
             "links": problems, "duplicates": [ids for ids in groups.values() if len(ids) > 1],
             "untagged": untagged, "isolated": isolated, "skipped": skipped}
@@ -97,11 +99,11 @@ def health_report(nodes, edges, digests, problems):
 
 def graph(nodes, terms, targets, deadline, *, health_digests=None):
     """Sparse overlap scoring. Bound postings instead of comparing every note pair."""
-    names, postings = defaultdict(set), defaultdict(list)
+    indices = {node["path"]: i for i, node in enumerate(nodes)}
+    catalog = Catalog(indices)
+    classification = Counter()
+    postings = defaultdict(list)
     for i, node in enumerate(nodes):
-        path = node["path"][:-3].casefold()
-        names[path].add(i)
-        names[path.rsplit("/", 1)[-1]].add(i)
         for word in terms[i]:
             postings[word].append(i)
 
@@ -109,14 +111,22 @@ def graph(nodes, terms, targets, deadline, *, health_digests=None):
     for i, links in enumerate(targets):
         index._check(deadline)
         for name in links:
-            matches = names.get(name, ())
-            if len(matches) != 1:
+            raw, alias, _ = name.partition("|")
+            status, path = catalog.resolve(nodes[i]["path"], raw)
+            classification.update(form(raw))
+            if alias:
+                classification["alias"] += 1
+            classification[status] += 1
+            if status != "resolved":
                 if health_digests is not None:
-                    problems.append({"source": i, "line": links[name], "ambiguous": bool(matches)})
+                    issue = {"source": i, "line": links[name], "ambiguous": status == "ambiguous"}
+                    if status in ("attachment", "unsupported"):
+                        issue["kind"] = status
+                    problems.append(issue)
                     if len(problems) > 100000:
                         raise VaultAccessError("inventory_limit_exceeded")
                 continue
-            j = next(iter(matches))
+            j = indices[path]
             if i != j:
                 key = tuple(sorted((i, j)))
                 directions = pairs.setdefault(key, [])
@@ -154,7 +164,7 @@ def graph(nodes, terms, targets, deadline, *, health_digests=None):
         shared = sorted(salient[a] & salient[b], key=lambda w: (len(postings[w]), w))
         edges.append({"a": a, "b": b, "topics": shared[:5], "linkedFrom": directions})
     if health_digests is not None:
-        return health_report(nodes, edges, health_digests, problems)
+        return {**health_report(nodes, edges, health_digests, problems), "linkKinds": dict(classification)}
     edges.sort(key=lambda e: (-len(e["topics"]), e["a"], e["b"]))
     for edge in edges:
         a, b = find(edge["a"]), find(edge["b"])

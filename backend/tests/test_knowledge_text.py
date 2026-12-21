@@ -27,12 +27,12 @@ PAIRS = [
 
 def evaluate(left, right):
     from services.discovery import Discovery
-    from services.wikilinks import Note, proposal
+    from services.wikilinks import Note, proposal, Catalog
     from services.knowledge_map import features
     d = Discovery("", left, None)
     d.consider("Library/test.md", right, "b", float("inf"))
     match = proposal(Note("Journal/2026/01/2026-01-01.md", left, "a"),
-                     Note("Library/test.md", right, "b"), set())
+                     Note("Library/test.md", right, "b"), Catalog(["Journal/2026/01/2026-01-01.md", "Library/test.md"]))
     return [bool(d.results()), bool(match)] + [
         bool(set(features(left, trends=t)[0]) & set(features(right, trends=t)[0])) for t in (False, True)]
 

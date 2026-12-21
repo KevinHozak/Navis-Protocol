@@ -398,3 +398,15 @@ def test_date_evidence_keeps_alternatives_and_rejects_unrelated_dates():
     assert dates["published"][0] == {"field": "published", "line": 3}
     assert dates["published"][1]["date"] == "2010-01-31"
     assert "acquired" not in dates and "1999" not in str(dates)
+
+
+def test_link_classification(vault):
+    (vault / BRIDGE).write_text("[[../Reading/Rest%20Guide#Title|Read]]\n![[scan.pdf]]\n"
+                                "[[../../private-canary]]\n[[#Local]]")
+    rebuild(vault)
+    report = health(vault)
+    assert "private-canary" not in str(report) and "scan.pdf" not in str(report)
+    assert all(report["linkKinds"][k] for k in ("relative", "encoded", "anchor", "alias", "resolved"))
+    source = next(i for i, n in enumerate(report["nodes"]) if n["path"] == BRIDGE)
+    assert [(r["line"], r["kind"]) for r in report["links"] if r["source"] == source] == [
+        (2, "attachment"), (3, "unsupported")]

@@ -278,3 +278,55 @@ def test_metadata_and_fenced_examples_are_not_evidence(vault):
     (vault / DAY).write_bytes(b"---\nexample: Evening walk better sleep\n---\n~~~\nEvening walk better sleep\n~~~")
     rebuild(vault)
     assert preview(vault) == {"state": "empty", "pairs": []}
+
+
+def test_reserved_filename_exact_preview_navigation_and_replay(vault):
+    special = "Library/Reading/Rate #1 [50%] %20.md"
+    (vault / GUIDE).rename(vault / special)
+    rebuild(vault)
+    before = snapshot(vault)
+    pair = next(p for p in preview(vault)["pairs"] if p["notes"][1]["path"] == special)
+    target = "Library/Reading/Rate %231 %5B50%25%5D %2520"
+    assert pair["notes"][0]["append"] == f"\r\n\r\n- [[{target}]]\r\n"
+    assert snapshot(vault) == before
+    assert accept(vault, pair)["state"] == "saved"
+    for note in pair["notes"]:
+        before[note["path"]] += note["append"].encode()
+    assert links.wikilinks(vault, {"source": DAY, "action": "open", "target": target})["path"] == special
+    assert accept(vault, pair)["state"] == "linked"
+    assert snapshot(vault) == before
+
+
+def test_encoded_heading_alias_deduplicates(vault):
+    raw = "Library/Reading/Rest%20Guide.md#Article"
+    original = (vault / DAY).read_bytes() + f"\r\n[[{raw}|Read]]".encode()
+    (vault / DAY).write_bytes(original)
+    rebuild(vault)
+    pair = selected(vault)
+    assert not pair["notes"][0]["append"]
+    assert accept(vault, pair)["state"] == "saved"
+    assert (vault / DAY).read_bytes() == original
+    assert links.wikilinks(vault, {"source": DAY, "action": "open", "target": raw})["line"] == 1
+
+
+def test_relative_navigation_stays_in_scope(vault):
+    denied = ["../../Journal/2026/12/2026-12-12", "%2e%2e/Weak", "..%2FWeak",
+              "../Hidden/Private", "Rest Guide", "Library/../Library/Weak", "image.png"]
+    valid = ["../Weak#One%20two", "../Weak#^here", "../Weak#Duplicate", "#Local"]
+    (vault / GUIDE).write_text("# Local\n" + "\n".join(f"[[{s}|Alias]]" for s in denied + valid))
+    (vault / "Library/Weak.md").write_text("# One two\nwords ^here\n# Duplicate\n# Duplicate\n")
+
+    def navigate(target):
+        return links.wikilinks(vault, {"source": GUIDE, "action": "open", "target": target})
+
+    for raw in denied + ["../Weak"]:
+        assert navigate(raw) == {"state": "unavailable"}
+    assert [navigate(raw)["line"] for raw in valid] == [1, 2, None, 1]
+    (vault / "Library/Weak.md").rename(vault / "Library/Moved.md")
+    assert navigate(valid[0]) == {"state": "unavailable"}
+
+
+def test_case_colliding_destinations_block_writes():
+    catalog = links.Catalog([GUIDE, GUIDE.lower(), DAY])
+    assert catalog.resolve(DAY, GUIDE)[0] == "ambiguous"
+    assert not catalog.unique(GUIDE)

@@ -16,7 +16,9 @@ const categories = [
 function finding(category, entry) {
   switch (category) {
     case 'links':
-      return { ids: [entry.source], line: entry.line, evidence: (entry.ambiguous ? 'Multiple matches' : 'Unresolved in scope') + ' · Line ' + entry.line };
+      return { ids: [entry.source], line: entry.line, evidence: (entry.kind === 'attachment' ? 'Attachment outside note search'
+        : entry.kind === 'unsupported' ? 'Unsupported target'
+        : entry.ambiguous ? 'Multiple matches' : 'Unresolved in scope') + ' · Line ' + entry.line };
     case 'duplicates':
       return { ids: entry, evidence: entry.length + ' byte-identical files' };
     case 'untagged':
@@ -56,6 +58,9 @@ export default function VaultHealth({ data, open }) {
         <span className="text-sm text-slate-300">{name}</span>
       </button>)}
     </div>
+    {active === 'links' && data.linkKinds && <p className="mb-3 text-sm text-slate-300">
+      {Object.entries(data.linkKinds).map(([type, count]) => count.toLocaleString() + ' ' + type).join(' · ')}
+    </p>}
     <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
       <div>
         <h3 className="text-base font-semibold" style={{ color }}>{label}</h3>

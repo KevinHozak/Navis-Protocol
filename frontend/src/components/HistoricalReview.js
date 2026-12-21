@@ -33,7 +33,7 @@ function Suggestion({ option, checked, toggle }) {
         {option.notes.map(n => <span key={n.path} className="grid min-w-0 content-start gap-1 break-words">
           <span className="break-all text-xs text-slate-300">{n.path} · Line {n.line}</span>
           <span className="text-slate-400">{n.excerpt}</span>
-          <code className="break-all text-xs text-sky-300">{n.append.trim() || 'Already linked'}</code>
+          <code className="break-all whitespace-pre-wrap text-xs text-sky-300">{n.append || 'Already linked'}</code>
         </span>)}
       </span>}
     </span>

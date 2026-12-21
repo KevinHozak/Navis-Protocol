@@ -1,5 +1,4 @@
 """Local, reviewed Journal/Library wikilinks. No MCP mutation tools."""
-from collections import Counter
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import date
@@ -12,8 +11,9 @@ import time
 from services.combat_completion import atomic_bytes
 from services.discovery import Discovery, concepts
 from services.knowledge_text import LINK, matching_lines
+from services.link_targets import Catalog, anchor_line, destination
 from services.vault_access import (
-    MAX_FILE_BYTES, VaultAccessError, VaultPolicy, _no_links, _path_input, _snapshot,
+    MAX_FILE_BYTES, VaultAccessError, VaultPolicy, _no_links, _parts, _path_input, _snapshot,
 )
 from services.vault_index import _check, _inventory, _state_directory, search_vault
 from services.vault_limits import scan_timeout_seconds
@@ -24,10 +24,13 @@ CONFIG = ".codex/config.toml"
 
 
 def kind(path):
-    # Only paths representable unambiguously in both Markdown and the app.
-    if not isinstance(path, str) or re.search(r"[\[\]#|%?\\\r\n]", path):
+    if not isinstance(path, str) or "\\" in path or len(path) > 1024:
         return None
-    if path.startswith("Library/") and path.endswith(".md"):
+    try:
+        _parts(_path_input(path))
+    except VaultAccessError:
+        return None
+    if path.startswith("Library/") and path.lower().endswith(".md"):
         return "Library"
     if re.fullmatch(r"Journal/\d{4}/\d{2}/\d{4}-\d\d-\d\d\.md", path):
         try:
@@ -50,7 +53,7 @@ class Note:
         self.windows = []
         lines = self.text.splitlines()
         for number, line, scoring in matching_lines(self.text):
-            self.links.update(m[1].strip().removesuffix(".md") for m in LINK.finditer(line))
+            self.links.update(m[1].strip() for m in LINK.finditer(line))
             for start in range(0, len(scoring), 180):
                 sample = lines[number - 1][start:start + 260].strip()
                 words = set(concepts(scoring[start:start + 260]))
@@ -58,9 +61,11 @@ class Note:
                     self.windows.append((number, sample, words))
         self.windows = sorted(self.windows, key=lambda w: -len(w[2]))[:48]
 
-    def addition(self, target, ambiguous):
-        name = target.removesuffix(".md")
-        if name in self.links or (Path(name).name in self.links and Path(name).name.casefold() not in ambiguous):
+    def addition(self, target, catalog):
+        name = destination(target)
+        if catalog.resolve(self.path, name)[1] != target:
+            raise ValueError("Unsafe destination")
+        if any(catalog.resolve(self.path, raw)[1] == target for raw in self.links):
             return ""
         newline = "\r\n" if "\r\n" in self.text else "\n"
         prefix = "" if self.text.endswith(newline * 2) else newline if self.text.endswith(newline) else newline * 2
@@ -84,13 +89,9 @@ def read(policy, path):
     return Note(path, text, digest)
 
 
-def duplicate_titles(files):
-    counts = Counter(Path(p).stem.casefold() for p in files if kind(p))
-    return {title for title, count in counts.items() if count > 1}
-
-
-def proposal(left, right, ambiguous):
-    if kind(left.path) == kind(right.path):
+def proposal(left, right, catalog):
+    if (kind(left.path) == kind(right.path) or not catalog.unique(left.path)
+            or not catalog.unique(right.path)):
         return None
     best = 2
     pair = None
@@ -103,7 +104,7 @@ def proposal(left, right, ambiguous):
                     "date": Path(left.path if kind(left.path) == "Journal" else right.path).stem,
                     "topics": sorted(shared)[:8],
                     "notes": [{"path": note.path, "digest": note.digest, "line": window[0],
-                               "excerpt": window[1], "append": note.addition(other.path, ambiguous)}
+                               "excerpt": window[1], "append": note.addition(other.path, catalog)}
                               for note, other, window in ((left, right, a), (right, left, b))],
                 }
     return pair
@@ -114,7 +115,7 @@ class Candidates(Discovery):
         self.note = source
         super().__init__(source.path, "", source.digest, keys=(key for w in source.windows for key in sorted(w[2])))
         self.pairs = []
-        self.ambiguous = None
+        self.catalog = None
 
     def includes(self, relative):
         return bool(kind(relative)) and kind(relative) != kind(self.note.path)
@@ -122,9 +123,9 @@ class Candidates(Discovery):
     def consider(self, path, text, digest, deadline, files):
         _check(deadline)
         try:
-            if self.ambiguous is None:
-                self.ambiguous = duplicate_titles(files)
-            pair = proposal(self.note, Note(path, text, digest), self.ambiguous)
+            if self.catalog is None:
+                self.catalog = Catalog(files)
+            pair = proposal(self.note, Note(path, text, digest), self.catalog)
         except ValueError:
             return
         if pair and any(n["append"] for n in pair["notes"]):
@@ -133,7 +134,8 @@ class Candidates(Discovery):
     def results(self):
         ranked = sorted(self.pairs, key=lambda pair: -len(pair["topics"]))[:5]
         for pair in ranked:
-            pair["ambiguous"] = any(Path(n["path"]).stem.casefold() in self.ambiguous for n in pair["notes"])
+            pair["ambiguous"] = any(len(self.catalog.titles[Path(n["path"]).stem.casefold()]) > 1
+                                    for n in pair["notes"])
         return ranked
 
 
@@ -164,11 +166,8 @@ def apply_pair(policy, env, body):
         if a["path"] != body["source"]:
             return {"state": "changed"}
         notes = [read(policy, a["path"]), read(policy, b["path"])]
-        ambiguous = set()
-        if any(Path(other.path).stem in note.links for note, other in (notes, notes[::-1])):
-            files, _ = _inventory(policy, time.monotonic() + scan_timeout_seconds(env))
-            ambiguous = duplicate_titles(files)
-        current = proposal(*notes, ambiguous)
+        files, _ = _inventory(policy, time.monotonic() + scan_timeout_seconds(env))
+        current = proposal(*notes, Catalog(files))
         if current and not any(n["append"] for n in current["notes"]):
             return {"state": "linked"}
         if not current or current["notes"] != accepted:
@@ -221,22 +220,20 @@ def wikilinks(root, body):
             return apply_pair(policy, env, body)
         source = read(policy, body["source"])
         if action == "open":
-            name = body["target"].removesuffix(".md")
-            if name not in source.links:
+            raw = body["target"]
+            if raw not in source.links:
                 return {"state": "unavailable"}
-            if "/" not in name:
-                files, _ = _inventory(policy, deadline)
-                paths = [p for p in files if kind(p) and Path(p).stem.casefold() == name.casefold()]
-                if len(paths) != 1:
-                    return {"state": "unavailable"}
-                path = paths[0]
-            else:
-                path = name + ".md"
-            if kind(path) == kind(source.path):
+            files, _ = _inventory(policy, deadline)
+            catalog = Catalog(files)
+            status, path = catalog.resolve(source.path, raw)
+            if status != "resolved" or not catalog.unique(source.path):
                 return {"state": "unavailable"}
             target = read(policy, path)
             verify(policy, env, {source.path: source.digest, target.path: target.digest})
-            return {"state": "opened", "path": path, "text": target.text}
+            response = {"state": "opened", "path": path, "text": target.text}
+            if "#" in raw:
+                response["line"] = anchor_line(target.text, raw)
+            return response
         if action != "preview":
             return {"state": "unavailable"}
         strategy = Candidates(source)

@@ -37,8 +37,10 @@ async function request(body) {
 
 function LinkedNote({ note, close }) {
   const dialog = useRef(null);
+  const highlight = useRef(null);
   useEffect(() => {
     dialog.current.showModal();
+    highlight.current?.scrollIntoView?.({ block: 'center' });
   }, []);
   return <dialog ref={dialog} onClose={close} aria-label={note.path}
     className="m-auto max-h-[80vh] w-[min(90vw,48rem)] rounded-xl border border-white/10 bg-zinc-950 p-5 text-white backdrop:bg-black/70">
@@ -46,7 +48,11 @@ function LinkedNote({ note, close }) {
       <strong className="break-all text-sm">{note.path}</strong>
       <button autoFocus className="shrink-0 text-cyan-300">Back to source</button>
     </form>
-    <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed">{note.text}</pre>
+    {note.line === null && <p className="mb-3 text-sm text-amber-200">Heading or block missing or ambiguous. Showing the note.</p>}
+    <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed">
+      {note.line ? note.text.split(/(\r\n?|\n)/).map((part, i) => i === (note.line - 1) * 2
+        ? <mark key={i} ref={highlight} className="bg-cyan-200">{part}</mark> : part) : note.text}
+    </pre>
   </dialog>;
 }
 
@@ -89,7 +95,7 @@ export default function WikilinkReview({ source, onRefresh, ...markdown }) {
           {pair.notes.map(note => <div key={note.path} className="space-y-1">
             <p className="text-xs text-cyan-200">{note.path} · L{note.line}</p>
             <p className="text-white/75">{note.excerpt}</p>
-            <code className="block whitespace-pre-wrap text-emerald-300">{note.append ? '+ ' + note.append.trim() : 'Existing link preserved'}</code>
+            <code className="block whitespace-pre-wrap text-emerald-300">{note.append || 'Existing link preserved'}</code>
           </div>)}
           <button type="button" className="rounded-lg bg-cyan-300 px-3 py-2 font-semibold text-zinc-950"
             onClick={() => run('apply', { accepted: pair.notes })}>Apply this pair</button>
