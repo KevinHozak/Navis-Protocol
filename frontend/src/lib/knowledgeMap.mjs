@@ -3,6 +3,12 @@ export const initial = { sector: '', start: '', end: '', query: '' };
 export const origin = { zoom: 1, x: 0, y: 0 };
 const palette = ['#5eead4', '#c4b5fd', '#fca5a5', '#7dd3fc', '#bef264', '#f9a8d4'];
 
+export function connectionLabel(edge) {
+  if (edge.linkedFrom.length) return 'Wikilink';
+  const topics = edge.topics.join(' · ');
+  return edge.basis === 'title' ? 'Shared title terms · ' + topics : topics;
+}
+
 export function layout(data, filters) {
   const nodes = [], lookup = new Map();
   const query = filters.query.toLowerCase().trim();

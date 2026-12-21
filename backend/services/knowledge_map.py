@@ -97,6 +97,77 @@ def health_report(nodes, edges, digests, problems):
             "untagged": untagged, "isolated": isolated, "skipped": skipped}
 
 
+# Generic import labels are not good evidence, even when rare in a small Vault.
+GENERIC = COMMON | set("pdf doc docx epub html txt file files document download imported export copy "
+                       "version edition revised final draft part volume chapter pages untitled unknown "
+                       "author title summary notes tasks day week month year time".split())
+
+
+def additional_edges(nodes, terms, postings, pairs, deadline):
+    """Give isolated notes up to two neighbors without changing saved links."""
+    connected = {i for pair in pairs for i in pair}
+    isolated = set(range(len(nodes))) - connected
+    if not isolated:
+        return []
+    # Only visible filenames contribute title evidence. Never infer from a folder.
+    titles = []
+    names = defaultdict(list)
+    for i, node in enumerate(nodes):
+        index._check(deadline)
+        words = set()
+        if terms[i] and node["path"].casefold().startswith("library/"):
+            words = set(concepts(Path(node["path"]).stem)) - GENERIC
+            for word in words:
+                names[word].append(i)
+        titles.append(words)
+
+    rare = min(64, max(4, len(nodes) // 5))
+    ceiling = min(256, max(4, len(nodes) // 5))
+    candidates = {}
+    for basis, rows, lookup in (("body", terms, postings), ("title", titles, names)):
+        usable = [{w for w in row if w not in GENERIC and 1 < len(lookup[w]) <= ceiling}
+                  for row in rows]
+        for i in sorted(isolated):
+            index._check(deadline)
+            if basis == "title" and len(terms[i]) >= 10:
+                continue
+            # Only uncommon words generate candidates. Mid-frequency words can
+            # corroborate a pair, but cannot cause a quadratic all-pairs scan.
+            votes = Counter(j for w in usable[i] if len(lookup[w]) <= rare for j in lookup[w] if j != i)
+            best = []
+            for j, count in votes.items():
+                if count < 2:
+                    continue
+                common = usable[i] & usable[j]
+                overlap = len(common)
+                if basis == "title":
+                    score = 2 * overlap / (len(rows[i]) + len(rows[j]))
+                    if overlap < 3 or score < 0.4:
+                        continue
+                else:
+                    score = 2 * overlap / (len(usable[i]) + len(usable[j]))
+                    if overlap < 4 or score < 0.13:
+                        continue
+                best.append((-score, -overlap, -count, j))
+            for score, strength, _, j in sorted(best)[:2]:
+                a, b = sorted((i, j))
+                if (a, b) in candidates:
+                    continue
+                topics = sorted(usable[i] & usable[j], key=lambda w: (len(lookup[w]), w))
+                candidates[a, b] = (basis, score, strength, a, b, topics[:5])
+
+    # Cap both ends, including popular destinations. Prefer body evidence.
+    degree = Counter()
+    extra = []
+    for basis, _, _, a, b, topics in sorted(candidates.values()):
+        index._check(deadline)
+        if degree[a] < 2 and degree[b] < 2:
+            extra.append({"a": a, "b": b, "topics": topics, "linkedFrom": [], "basis": basis})
+            degree[a] += 1
+            degree[b] += 1
+    return extra
+
+
 def graph(nodes, terms, targets, deadline, *, health_digests=None):
     """Sparse overlap scoring. Bound postings instead of comparing every note pair."""
     indices = {node["path"]: i for i, node in enumerate(nodes)}
@@ -163,9 +234,14 @@ def graph(nodes, terms, targets, deadline, *, health_digests=None):
     for (a, b), directions in pairs.items():
         shared = sorted(salient[a] & salient[b], key=lambda w: (len(postings[w]), w))
         edges.append({"a": a, "b": b, "topics": shared[:5], "linkedFrom": directions})
+    extra = additional_edges(nodes, terms, postings, pairs, deadline)
     if health_digests is not None:
-        return {**health_report(nodes, edges, health_digests, problems), "linkKinds": dict(classification)}
+        return {**health_report(nodes, edges + extra, health_digests, problems), "linkKinds": dict(classification)}
     edges.sort(key=lambda e: (-len(e["topics"]), e["a"], e["b"]))
+    edges.extend(extra)
+    for edge in extra:
+        for i in (edge["a"], edge["b"]):
+            salient[i].update(edge["topics"])
     for edge in edges:
         a, b = find(edge["a"]), find(edge["b"])
         if len(edge["topics"]) >= 2 and a != b and min(sizes[a], sizes[b]) == 1 and sizes[a] + sizes[b] <= 48:

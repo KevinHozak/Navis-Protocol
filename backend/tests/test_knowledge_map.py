@@ -410,3 +410,60 @@ def test_link_classification(vault):
     source = next(i for i, n in enumerate(report["nodes"]) if n["path"] == BRIDGE)
     assert [(r["line"], r["kind"]) for r in report["links"] if r["source"] == source] == [
         (2, "attachment"), (3, "unsupported")]
+
+
+def test_sparse_title_evidence_and_health_agree(vault):
+    left = "Library/Orchard irrigation pumps basics.md"
+    right = "Library/Orchard irrigation pumps maintenance.md"
+    for path, body in [(left, "delta"), (right, "gamma"),
+                       (str(Path(DENIED).with_name("Orchard irrigation pumps canary.md")), "secret"),
+                       ("Library/Orchard irrigation pumps malformed.md", "~~~\nunfinished")]:
+        file = vault / path
+        file.write_text(body)
+    rebuild(vault)
+    before = snapshot(vault)
+    data, report = build(vault), health(vault)
+    assert "canary" not in str(data) and "canary" not in str(report)
+    paths = [n["path"] for n in data["nodes"]]
+    pair = {paths.index(left), paths.index(right)}
+    edge, = [e for e in data["edges"] if pair.intersection((e["a"], e["b"]))]
+    assert {edge["a"], edge["b"]} == pair and edge["basis"] == "title"
+    assert edge["topics"] == ["irrigation", "orchard", "pumps"] and not edge["linkedFrom"]
+    connected = {e[k] for e in data["edges"] for k in ("a", "b")}
+    assert set(report["isolated"]) == set(range(len(paths))) - connected - set(report["skipped"])
+    assert data == build(vault) and snapshot(vault) == before
+
+
+def test_long_notes_gain_specific_body_evidence_without_losing_saved_links():
+    # Four shared terms out of 30 fall below the original 20% cutoff.
+    shared = ["solar", "inverter", "battery", "photovoltaic"]
+    rows = [shared + [f"{side}{n}" for n in range(26)] for side in ("east", "west")]
+    rows += [[term] for row in rows for term in row[4:]]
+    nodes = [{"path": f"Library/{i}.md"} for i in range(len(rows))]
+    nodes[0]["path"] = DAY
+    targets = [{} for _ in nodes]
+    targets[1] = {"library/2": 1}
+    result = km.graph(nodes, rows, targets, time.monotonic() + 5)
+    assert result["edges"] == [
+        {"a": 1, "b": 2, "topics": [], "linkedFrom": [1]},
+        {"a": 0, "b": 1, "topics": sorted(shared), "linkedFrom": [], "basis": "body"}]
+
+
+@pytest.mark.parametrize("titles", [
+    ["Solar battery", "Battery solar"],
+    ["Final Draft Version PDF Atlas", "Final Draft Version PDF Atlas"],
+    ["Ceramic clay sculpture", "Cloud backup restore"],
+    ["Identical recurring boilerplate"] * 8,
+])
+def test_weak_title_signals_stay_isolated(titles):
+    nodes = [{"path": f"Library/Common folder prefix/{title} {i}.md"} for i, title in enumerate(titles)]
+    data = km.graph(nodes, [["placeholder"]] * len(nodes), [{}] * len(nodes), time.monotonic() + 5)
+    assert not data["edges"]
+
+
+def test_additional_degree_bound_and_stable_ties():
+    nodes = [{"path": f"Library/Solar inverter installation {i}.md"} for i in range(4)]
+    terms = [["placeholder"]] * 4
+    edges = km.graph(nodes, terms, [{}] * 4, time.monotonic() + 5)["edges"]
+    assert edges and edges == km.graph(nodes, terms, [{}] * 4, time.monotonic() + 5)["edges"]
+    assert all(sum(i in (e["a"], e["b"]) for e in edges) <= 2 for i in range(4))

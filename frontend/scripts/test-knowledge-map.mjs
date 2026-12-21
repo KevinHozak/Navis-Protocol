@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { layout, initial, hit, title } from '../src/lib/knowledgeMap.mjs';
+import { connectionLabel, layout, initial, hit, title } from '../src/lib/knowledgeMap.mjs';
 
 const data = {
   nodes: ['Journal/day.md', 'Library/Guide.md', 'Library/Clay.md'].map((path, i) => ({
@@ -22,3 +22,8 @@ assert.equal(show({ start: b.date, end: b.date }).nodes[0].id, 1);
 assert.equal(show({ query: 'SLEEP' }).edges.length, 1);
 assert.equal(show({ query: 'missing' }).nodes.length, 0);
 assert.deepEqual(show(), map);
+const inferred = layout({ ...data, edges: [{ ...data.edges[0], basis: 'title',
+  topics: ['orchard', 'irrigation', 'pumps'] }] }, initial).edges[0];
+assert.equal(connectionLabel(inferred), 'Shared title terms · orchard · irrigation · pumps');
+assert.equal(connectionLabel(map.edges[0]), 'sleep');
+assert.equal(connectionLabel({ ...inferred, linkedFrom: [0] }), 'Wikilink');
