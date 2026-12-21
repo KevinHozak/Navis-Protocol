@@ -1,5 +1,6 @@
 # Standalone Vault MCP server
 
+For historical dates, coverage and provenance, see [Date choices in Topic trends](vault-trend-dates.md).
 For the optional CPU similarity experiment, see [Local semantic pilot](vault-semantic.md).
 For scoring rules and fixture results, see [Matching text and source evidence](vault-matching.md).
 For sector classification of existing Library tags, see [Tag mappings](vault-tag-mappings.md).
