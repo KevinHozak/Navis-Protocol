@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 from services import vault_index as index
 from services.area_tags import analyze, eligible
 from services.discovery import concepts
+from services.trend_dates import library_dates
 from services.vault_access import VaultAccessError, VaultPolicy, _path_input, _snapshot
 from services.vault_limits import scan_timeout_seconds
 from services.vault_settings import settings
@@ -71,7 +72,8 @@ def trend_report(nodes, terms, tz):
         rows.append({**node, "folder": folder, "topics": words})
     for row in rows:
         row["topics"] = [w for w in row["topics"] if counts[row["folder"], w] >= 2]
-    return {"nodes": rows, "skipped": dict(skipped), "today": datetime.now(tz).date().isoformat()}
+    return {"nodes": rows, "skipped": dict(skipped), "today": datetime.now(tz).date().isoformat(),
+            "timezone": str(tz)}
 
 
 def health_report(nodes, edges, digests, problems):
@@ -231,6 +233,8 @@ def knowledge_map(root, body):
                 words, links, tags = features(documents[path][0], trends=action == "trends")
             day = note_date(path, files[path][1] / 1e9, tz)
             node = {"path": path, "date": day, "tags": (tags or []) if action == "map" else tags}
+            if action == "trends" and tags is not None and path.casefold().startswith("library/"):
+                node["dates"] = library_dates(documents[path][0], tz)
             if rules and tags is not None and eligible(path):
                 try:
                     mapped = mappings.mapped(vocabulary(documents[path][0]), rules)

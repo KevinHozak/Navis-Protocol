@@ -349,3 +349,52 @@ def test_loopback_only(vault):
         assert local.post(URL, json={"action": "map"}).json() == build(vault)
     with TestClient(app, client=("192.0.2.1", 50000)) as remote:
         assert remote.post(URL, json={"action": "map"}).status_code == 403
+
+
+def test_library_dates_preserve_entry_dates_and_survive_bulk_edits(vault):
+    from datetime import datetime, timezone
+    config = Path.home() / km.CONFIG
+    config.write_text(config.read_text().replace("UTC", "America/Chicago"))
+    (vault / GUIDE).write_text("---\ncreated: 2021-01-01T01:30:00Z\nacquired: 2020-02-29\n"
+                              "published: March 3, 2019\n---\n*Transmuted from PDF on 2023-04-05.*\nSleep")
+    (vault / TRIP).write_text("Created:\n2/19/2022 12:30\nPublished: 2018\nTrain")
+    (vault / DAY).write_text("Created: 2003-09-08\nSleep")
+    (vault / DENIED).write_text("Created: 1902-03-04")
+    for path in (GUIDE, TRIP, DAY):
+        stamp = datetime(2026, 3, 1, 2, tzinfo=timezone.utc).timestamp()
+        os.utime(vault / path, (stamp, stamp))
+    rebuild(vault)
+    before = snapshot(vault)
+    report = trends(vault)
+    assert snapshot(vault) == before and report["timezone"] == "America/Chicago"
+    assert "1902-03-04" not in str(report)
+    rows = {n["path"]: n for n in report["nodes"]}
+    assert rows[DAY]["date"] == "2026-12-12" and "dates" not in rows[DAY]
+    assert rows[GUIDE]["date"] == rows[TRIP]["date"] == "2026-02-28"
+    dates = rows[GUIDE]["dates"]
+    assert dates["created"] == [{"field": "created", "line": 2, "date": "2020-12-31"}]
+    assert dates["acquired"][0]["date"] == "2020-02-29"
+    assert dates["published"][0]["date"] == "2019-03-03"
+    assert dates["converted"][0]["date"] == "2023-04-05"
+    assert rows[TRIP]["dates"]["created"][0]["date"] == "2022-02-19"
+    assert rows[TRIP]["dates"]["published"][0]["date"] == "2018"
+    (vault / GUIDE).write_text((vault / GUIDE).read_text() + "\nAnother edit")
+    assert trends(vault)["state"] == "stale"
+    stamp = datetime(2026, 8, 1, 12, tzinfo=timezone.utc).timestamp()
+    os.utime(vault / GUIDE, (stamp, stamp))
+    rebuild(vault)
+    edited = next(n for n in trends(vault)["nodes"] if n["path"] == GUIDE)
+    assert edited["date"] == "2026-08-01" and edited["dates"] == dates
+
+
+def test_date_evidence_keeps_alternatives_and_rejects_unrelated_dates():
+    from zoneinfo import ZoneInfo
+    dates = km.library_dates(
+        "Created: 2/3/2020\nCreation date: 2021-01-02\nPublished: 2021-02-29\n"
+        "Date: 1999-01-01\nI bought a book on 1999-01-01\n~~~\nAcquired: 1999-01-01\n~~~\n"
+        "<!--\nAcquired: 1999-01-01\n-->\n**Published:** 31 Jan 2010", ZoneInfo("UTC"))
+    assert dates["created"][0] == {"field": "created", "line": 1, "mdy": "2020-02-03", "dmy": "2020-03-02"}
+    assert dates["created"][1]["date"] == "2021-01-02"
+    assert dates["published"][0] == {"field": "published", "line": 3}
+    assert dates["published"][1]["date"] == "2010-01-31"
+    assert "acquired" not in dates and "1999" not in str(dates)
