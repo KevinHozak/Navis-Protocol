@@ -189,3 +189,82 @@ def test_changed_between_analysis_and_lock(vault, monkeypatch):
     result = request(vault, "apply", digest=request(vault)["digest"], selected=["#area/self"])
     assert result == {"state": "changed"}
     assert (vault / SOURCE).read_bytes() == b"New draft"
+
+
+def test_existing_tag_formats():
+    from services.tag_metadata import vocabulary
+    text = """---
+tags: [Sleep, 'Rest', "#Calm", area/self]
+title: "#ignore"
+---
+**Tags:** `#sleep` `#routine`
+Tags:
+C++, dot.net, Two words
+#REST and #sleep
+`#ignore`
+<!-- #ignore -->
+~~~
+#ignore
+~~~
+"""
+    assert tags.analyze("Tags: some words #area/home")[0] == {"#area/home"}
+    keys = vocabulary(text)
+    assert set(keys) == {"sleep", "rest", "calm", "area/self", "routine", "c++", "dot.net", "two words"}
+    assert keys["sleep"] == {("Sleep", "YAML"), ("sleep", "Markdown field"), ("sleep", "Hashtag")}
+    assert set(vocabulary("---\ntags:\n  - sleep\n  - 'health'\n---\n")) == {"sleep", "health"}
+    assert set(vocabulary("---\ntags:\nsleep, health\n---\n")) == {"sleep", "health"}
+
+
+def test_review_and_remove(vault):
+    from services.knowledge_map import knowledge_map
+    from services.wikilinks import CONFIG
+    from services.vault_settings import settings
+    (vault / EXAMPLE).write_text("---\ntags: [area/self, Manual]\n---\nEvening routine")
+    (vault / DENIED).write_text("#NeverExpose #manual")
+    env = settings(Path.home() / CONFIG)
+    rebuild_index(VaultPolicy.from_env(env), env["NAVIS_MCP_STATE_DIR"])
+    before = snapshot(vault)
+    inventory = request(vault, "mapping-list")
+    assert inventory == request(vault, "mapping-list")
+    assert "neverexpose" not in str(inventory).lower()
+    row = next(r for r in inventory["rows"] if r["key"] == "manual")
+    assert row["aliases"] == ["Manual", "manual"]
+    assert row["count"] == 2 and row["approved"] == []
+    assert dict(row["overlaps"]) == {("#area/home",): 1, ("#area/self",): 1}
+    assert inventory["native"] == {"#area/home": 1, "#area/self": 1, "#area/world": 1}
+    chosen = ["#area/finance", "#area/office"]
+    args = dict(key="manual", selected=chosen, revision=inventory["revision"])
+    assert request(vault, "mapping-save", **args)["state"] == "saved"
+    assert request(vault, "mapping-save", **args)["state"] == "changed"
+    for sector in ("FRONT", "GAUNTLET"):
+        rail = request(vault, "rail", sector=sector)
+        assert set(rail["paths"]) == {SOURCE, EXAMPLE}
+        assert rail["origins"][SOURCE] == "Mapped"
+        assert request(vault, "open", sector=sector)["state"] == "opened"
+    preview = request(vault)
+    assert preview["native"] == ["#area/home"] and preview["mapped"] == chosen
+    assert "#area/finance" not in [s["tag"] for s in preview["suggestions"]]
+    for action in ("map", "trends", "health"):
+        data = knowledge_map(vault, {"action": action})
+        node = next(n for n in data["nodes"] if n["path"] == SOURCE)
+        if action == "health":
+            assert data["nodes"].index(node) not in data["untagged"]
+        else:
+            assert node["tags"] == sorted(chosen + ["#area/home"])
+    latest = request(vault, "mapping-list")
+    assert request(vault, "mapping-save", key="manual", selected=[], revision=latest["revision"])["state"] == "saved"
+    assert request(vault, "rail", sector="FRONT")["paths"] == []
+    assert request(vault, "open", sector="FRONT")["state"] == "unavailable"
+    assert request(vault, "open", sector="DOMESTIC")["state"] == "opened"
+    assert "#area/finance" in [s["tag"] for s in request(vault)["suggestions"]]
+    assert snapshot(vault) == before
+
+
+def test_stale_or_unrecognized_mapping(vault):
+    token = request(vault, "mapping-list")["revision"]
+    for key, selected in [("forged", ["#area/world"]), ("manual", ["#unknown"]),
+                          ("manual", ["#area/home"] * 2)]:
+        assert request(vault, "mapping-save", key=key, selected=selected, revision=token)["state"] == "invalid"
+    (vault / SOURCE).write_text("#manual #new")
+    assert request(vault, "mapping-save", key="manual", selected=["#area/home"], revision=token)["state"] == "changed"
+    assert not list((vault.parent / "state").glob("area-mappings-*"))

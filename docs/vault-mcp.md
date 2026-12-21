@@ -1,5 +1,6 @@
 # Standalone Vault MCP server
 
+For sector classification of existing Library tags, see [Tag mappings](vault-tag-mappings.md).
 For local PDF and text extraction, see [Library document search](vault-documents.md).
 
 S017–S019 implement a local **stdio** process, independent of Obsidian, FastAPI and

@@ -1,0 +1,121 @@
+"use client";
+
+import { useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
+import { request } from './AreaTags';
+
+const label = tag => tag.slice(6);
+const describe = tags => tags.map(label).join(', ') || 'None';
+const field = 'rounded-lg border border-slate-600 bg-slate-950 p-2 text-slate-100';
+const messages = {
+  loading: 'Reading eligible Library tags…',
+  saving: 'Checking sources and saving your mapping…',
+  changed: 'The Library or mappings changed. Reload before reviewing again.',
+  unavailable: 'Check Library permissions and local index settings.',
+  uncertain: 'Save unverified. Reload to check current mappings.',
+  invalid: 'This selection is no longer available.',
+  limit: 'The scan reached its local limit.',
+};
+
+export default function TagMappings({ close, control, saving }) {
+  const [data, setData] = useState({ state: 'loading' });
+  const [revision, refresh] = useState(0);
+  const [query, search] = useState('');
+  const [filter, filterBy] = useState('all');
+  const [key, choose] = useState('');
+  const [selected, select] = useState([]);
+  const [notice, notify] = useState('');
+  const [limit, show] = useState(40);
+  const editor = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    request({ action: 'mapping-list' }).then(result => { if (active) setData(result); });
+    return () => { active = false; };
+  }, [revision]);
+
+  function reload() {
+    choose('');
+    setData({ state: 'loading' });
+    refresh(n => n + 1);
+  }
+  const row = data.rows?.find(item => item.key === key);
+  const rows = (data.rows || []).filter(item =>
+    (filter === 'all' || item[filter].length) && item.key.includes(query.trim().replace(/^#/, '').toLowerCase()));
+  const different = row && selected.join() !== row.approved.join();
+  const conflicts = row?.overlaps.reduce((sum, [other, count]) =>
+    sum + (selected.length && other.some(tag => !selected.includes(tag)) ? count : 0), 0);
+
+  async function save() {
+    if (!different || saving.current) return;
+    saving.current = true;
+    setData({ state: 'saving' });
+    const result = await request({ action: 'mapping-save', revision: data.revision, key, selected });
+    saving.current = false;
+    if (['saved', 'uncertain'].includes(result.state)) window.dispatchEvent(new Event('navis:area-tags-changed'));
+    if (result.state === 'saved') {
+      notify(selected.length ? 'Mapping saved for ' + key : 'Mapping removed for ' + key);
+      reload();
+    } else setData(result);
+  }
+
+  return <div className="mx-auto max-w-5xl space-y-4 [overflow-wrap:anywhere]">
+    <header className="flex items-center justify-between gap-2">
+      <h2 className="text-xl font-semibold">Tag mappings</h2>
+      <button className={control} disabled={data.state === 'saving'} onClick={close}>Close mappings</button>
+    </header>
+    <p>Map existing Library tags to sectors. Approval covers every listed spelling and future matching notes. Original tags and notes stay unchanged.</p>
+    <div role="status">{notice} {messages[data.state]}</div>
+    {!['ready', 'loading', 'saving'].includes(data.state) && <button className={control} onClick={reload}>Reload inventory</button>}
+    {data.state === 'ready' && <>
+      <p>{data.scanned} notes scanned · {data.tagged} tagged · {data.skipped} skipped · {data.rows.length} mappable tags</p>
+      <p className="text-teal-200">Native area tags · {Object.entries(data.native).map(([tag, n]) => label(tag) + ' (' + n + ')').join(', ') || 'None'}</p>
+      {row ? <motion.section initial={{ opacity: 0 }} animate={{ opacity: 1 }}
+        className="space-y-4 rounded-xl border border-teal-900 bg-slate-900/70 p-4">
+        <h3 ref={editor} tabIndex={-1} className="text-lg font-semibold">{row.aliases.join(' · ')}</h3>
+        <p>{row.formats.join(' · ')} · {row.count} matching notes</p>
+        <p>Suggested sectors · {describe(row.suggested)}</p>
+        <fieldset className="flex flex-wrap gap-4">
+          <legend className="mb-2">Choose one or more sectors</legend>
+          {data.areas.map(tag => <label key={tag} className="flex items-center gap-2">
+            <input type="checkbox" checked={selected.includes(tag)} onChange={e =>
+              select(e.target.checked ? [...selected, tag].sort() : selected.filter(t => t !== tag))} />
+            {label(tag)}
+          </label>)}
+        </fieldset>
+        <div aria-live="polite" className="space-y-1 rounded-lg bg-slate-950 p-3">
+          <p>Approved · {describe(row.approved)}</p>
+          <p>Preview · {describe(selected)}</p>
+          {row.overlaps.map(([other, n]) => other.length > 0 &&
+            <p key={other.join()}>{n} notes also have {describe(other)} through native tags or other mappings.</p>)}
+          {!!conflicts && <p className="text-amber-300">Potential conflicts in {conflicts} notes. Existing sectors will be kept.</p>}
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <button className={control} onClick={() => choose('')}>Back to tags</button>
+          {!!row.approved.length && <button className={control} onClick={() => select([])}>Clear selection</button>}
+          <button className={control + ' disabled:opacity-40'} onClick={save} disabled={!different}>
+            {selected.length || !row.approved.length ? 'Approve mapping' : 'Remove mapping'}</button>
+        </div>
+      </motion.section> : <>
+        <div className="flex flex-wrap gap-2">
+          <input className={field + ' min-w-0 grow'} aria-label="Find tag" placeholder="Find tag" value={query}
+            onChange={e => { search(e.target.value); show(40); }} />
+          <select className={field} aria-label="Mapping status" value={filter} onChange={e => { filterBy(e.target.value); show(40); }}>
+            <option value="all">All tags</option><option value="suggested">With suggestions</option><option value="approved">Approved</option>
+          </select>
+        </div>
+        {!rows.length && <p>No matching tags.</p>}
+        <div className="grid gap-2 sm:grid-cols-2">{rows.slice(0, limit).map(item =>
+          <button key={item.key} className={field + ' text-left hover:border-teal-300'} onClick={() => {
+            notify(''); choose(item.key); select(item.approved); requestAnimationFrame(() => editor.current?.focus());
+          }}>
+            <strong>{item.aliases.join(' · ')}</strong> · {item.count} notes
+            <span className="block text-xs text-slate-300">{item.formats.join(' · ')}</span>
+            <span className="block text-teal-200">{item.approved.length ? 'Approved · ' + describe(item.approved) :
+              item.suggested.length ? 'Suggested · ' + describe(item.suggested) : 'Unmapped'}</span>
+          </button>)}</div>
+        {rows.length > limit && <button className={control} onClick={() => show(n => n + 40)}>Show more tags</button>}
+      </>}
+    </>}
+  </div>;
+}
