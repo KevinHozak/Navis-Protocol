@@ -10,6 +10,7 @@ from services import vault_index as index
 from services.combat_completion import atomic_bytes
 from services.discovery import concepts
 from services.vault_access import MAX_FILE_BYTES, VaultAccessError, VaultPolicy, _path_input, _snapshot
+from services.tag_metadata import vocabulary
 from services.vault_limits import scan_timeout_seconds
 from services.vault_settings import settings
 from services.wikilinks import CONFIG, prose, review_lock, verify
@@ -35,31 +36,17 @@ AREAS = {
 PROFILES = {f"#area/{area}": [set(concepts(group)) for group in groups]
             for area, groups in AREAS.values()}
 INLINE = re.compile(r"(?<![\w/\\])#area/[\w-]+(?![\w/-])", re.I)
-YAML_TAG = re.compile(r"(?:^|[\s,\[\x22'])#?(area/[\w-]+)(?=$|[\s,\]\x22'])", re.I)
 
 
 def analyze(text):
-    tags, words = set(), set()
-    # Never serialize a YAML document over the user's formatting.
-    lines = text.splitlines()
-    if lines and lines[0].strip() == "---":
-        in_tags = False
-        for line in lines[1:]:
-            if line.strip() in ("---", "..."):
-                break
-            if re.match(r"^tags?\s*:", line, re.I):
-                in_tags = True
-            elif line and not line.startswith((" ", "\t", "-")):
-                in_tags = False
-            if in_tags:
-                tags.update("#" + tag.lower() for tag in YAML_TAG.findall(line))
+    words = set()
+    tags = {"#" + key for key in vocabulary(text)} if "area/" in text.lower() else set()
     references = False
     visible = re.sub(r"<!--.*?-->", "", text, flags=re.S)
     if "<!--" in visible:
         raise ValueError("Unclosed comment")
     for _, line in prose(visible):
         references |= line.strip() == "## Selected source references"
-        tags.update(tag.lower() for tag in INLINE.findall(line))
         if not references:
             words.update(concepts(INLINE.sub("", line)))
     return tags & PROFILES.keys(), words - {"reviewed", "findings", "uncertainty", "disagreements",
@@ -158,19 +145,29 @@ def area_tags(root, body):
             return {"state": "unavailable"}
         policy = VaultPolicy.from_env(env)
         deadline = time.monotonic() + scan_timeout_seconds(env)
+        from services import area_mappings as mappings
         action = body["action"]
+        rules = mappings.load(policy, env)
+        if action in ("mapping-list", "mapping-save"):
+            return mappings.review(policy, env, rules, body, deadline)
         if action == "rail":
             tag = "#area/" + AREAS[body["sector"]][0]
+            if rules:
+                return mappings.review(policy, env, rules, body, deadline, target=tag)
             paths = [path for path, _, tags, _ in library(policy, env, deadline) if tag in tags]
-            verify(policy, env, {})
+            mappings.check(policy, env, rules)
             return {"state": "ready", "paths": paths}
         source = body["source"]
         text, digest = note(policy, source)
         existing, words = analyze(text)
+        native = sorted(existing)
+        mapped = mappings.mapped(vocabulary(text), rules) if rules else set()
+        existing.update(mapped)
         if action == "open":
             if "#area/" + AREAS[body["sector"]][0] not in existing:
                 return {"state": "unavailable"}
             verify(policy, env, {source: digest})
+            mappings.check(policy, env, rules)
             return {"state": "opened"}
         if action not in ("preview", "apply"):
             return {"state": "unavailable"}
@@ -185,8 +182,10 @@ def area_tags(root, body):
         suggestions, evidence = rank(words, existing, library(policy, env, deadline), source)
         expected = {source: digest, **evidence}
         verify(policy, env, expected)
+        mappings.check(policy, env, rules)
         if action == "preview":
-            return {"state": "ready" if suggestions else "empty", "suggestions": suggestions, "digest": digest}
+            return {"state": "ready" if suggestions else "empty", "suggestions": suggestions, "digest": digest,
+                    "native": native, "mapped": sorted(mapped)}
         approved = [s["tag"] for s in suggestions if s["tag"] in selected]
         if approved != selected:
             return {"state": "invalid"}
@@ -194,6 +193,7 @@ def area_tags(root, body):
         if not set(approved) <= analyze(updated.decode("utf-8-sig"))[0]:
             return {"state": "invalid"}
         with review_lock(policy, env):
+            mappings.check(policy, env, rules)
             verify(policy, env, {**evidence, source: digest})
             atomic_bytes(policy.resolve(_path_input(source)), updated)
             try:
@@ -202,6 +202,6 @@ def area_tags(root, body):
                 return {"state": "uncertain"}
         return {"state": "saved", "tags": approved}
     except VaultAccessError as exc:
-        return {"state": {"index_stale": "stale", "source_changed": "changed"}.get(exc.code, "unavailable")}
+        return {"state": {"deadline_exceeded": "limit", "inventory_limit_exceeded": "limit", "index_stale": "stale", "source_changed": "changed"}.get(exc.code, "unavailable")}
     except (KeyError, TypeError, ValueError, OSError, AttributeError, sqlite3.Error):
         return {"state": "unavailable"}

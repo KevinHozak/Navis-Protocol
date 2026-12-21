@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import TagMappings from './TagMappings';
 import DocumentSearch from './DocumentSearch';
 import TopicTrends from './TopicTrends';
 import HistoricalReview from './HistoricalReview';
@@ -116,7 +117,7 @@ function Results({ heading, map, selected, select, open }) {
       {sources.map(node => <div key={node.id} className="space-y-1 break-all">
         <button className={control} onClick={() => open(node)}>Open {title(node)}</button>
         <p className="text-xs text-slate-400">{node.path}</p>
-        <p className="text-xs">{node.date} · {node.tags.join(' ') || 'No area tags'}</p>
+        <p className="text-xs">{node.date} · {node.mapped ? 'Native ' + (node.native.join(' ') || 'none') + ' · Mapped ' + node.mapped.join(' ') : node.tags.join(' ') || 'No area tags'}</p>
       </div>)}
       {selected.edges?.map(row)}
     </section>}
@@ -217,7 +218,10 @@ export default function KnowledgeMap() {
     <button type="button" className={control + ' border-sky-800 text-sky-200'} onClick={() => setAction('health')}><Activity size={17} />Vault health</button>
     <button type="button" className={control + ' border-violet-800 text-violet-200'} onClick={() => setAction('history')}><History size={17} />Enrich existing notes</button>
     <button type="button" className={control} onClick={() => setAction('documents')}>Document search</button>
-    {action === 'documents' ? <Modal label="Document search" close={close}>
+    <button type="button" className={control} onClick={() => setAction('mappings')}>Tag mappings</button>
+    {action === 'mappings' ? <Modal label="Tag mappings" close={close}>
+      <TagMappings close={close} control={control} saving={saving} />
+    </Modal> : action === 'documents' ? <Modal label="Document search" close={close}>
       <DocumentSearch request={request} close={close} control={control} />
     </Modal> : action === 'history' ? <Modal label="Enrich existing notes" close={close}>
       <HistoricalReview request={request} close={close} saving={saving} />

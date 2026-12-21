@@ -8,6 +8,7 @@ const changed = 'navis:area-tags-changed';
 const messages = {
   loading: 'Checking area tags…',
   empty: 'No new area matches',
+  limit: 'Area tag scan reached the local processing limit.',
   stale: 'Tag index out of date. Retry after the next refresh.',
   unavailable: 'Area tags unavailable',
   changed: 'Note changed. Review the latest version.',
@@ -18,7 +19,7 @@ const messages = {
   uncertain: 'Save unverified. Check the note before retrying.',
 };
 
-async function request(body) {
+export async function request(body) {
   try {
     if (!isTauriRuntime()) {
       const local = host => ['localhost', '127.0.0.1', '[::1]'].includes(host);
@@ -33,7 +34,7 @@ async function request(body) {
     if (!response.ok) throw new Error();
     return await response.json();
   } catch {
-    return { state: body.action === 'apply' ? 'uncertain' : 'unavailable' };
+    return { state: ['apply', 'mapping-save'].includes(body.action) ? 'uncertain' : 'unavailable' };
   }
 }
 
@@ -75,6 +76,8 @@ export default function AreaTags({ source, onRefresh }) {
       {!ready && !['loading', 'saving'].includes(review.state) &&
         <button type="button" onClick={() => setRevision(value => value + 1)} className="text-cyan-300 underline">Review tags</button>}
     </div>
+    {!!review.native?.length && <p>Native · {review.native.join(' ')}</p>}
+    {!!review.mapped?.length && <p>Mapped · {review.mapped.join(' ')}</p>}
     {ready && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-3 space-y-3">
       {review.suggestions.map(({ tag, topics, example }) => <label key={tag} className="flex cursor-pointer items-start gap-3">
         <input type="checkbox" checked={selected.includes(tag)} className="mt-1 accent-emerald-300"
@@ -131,7 +134,7 @@ export function AreaNotes({ sector, filter, onSelect, activeEntityId }) {
           aria-current={path === activeEntityId ? 'true' : undefined} onClick={() => open(path)}
           className="block w-full rounded-lg border border-white/10 bg-zinc-900 p-2 text-left hover:border-emerald-300 aria-current:border-emerald-300">
           <span className="block truncate text-white">{path.split('/').pop().slice(0, -3)}</span>
-          <span className="block truncate text-[10px]">{path.slice(0, path.lastIndexOf('/'))}</span>
+          <span className="block truncate text-[10px]">{data.origins?.[path] || 'Native'} · {path.slice(0, path.lastIndexOf('/'))}</span>
         </button>)}
     {paths.length > limit && <button type="button" className="p-2 text-cyan-300" onClick={() => setLimit(n => n + 20)}>Show more notes</button>}
   </section>;

@@ -10,7 +10,7 @@ import time
 from zoneinfo import ZoneInfo
 
 from services import vault_index as index
-from services.area_tags import INLINE, analyze
+from services.area_tags import INLINE, analyze, eligible
 from services.discovery import concepts
 from services.vault_access import VaultAccessError, VaultPolicy, _path_input, _snapshot
 from services.vault_limits import scan_timeout_seconds
@@ -230,6 +230,9 @@ def knowledge_map(root, body):
         if files != expected or any(documents[path][1] != digests[path] for path in files):
             return {"state": "stale"}
 
+        from services import area_mappings as mappings
+        from services.tag_metadata import vocabulary
+        rules = mappings.load(policy, env)
         nodes, terms, targets = [], [], []
         for path in sorted(files):
             index._check(deadline)
@@ -239,7 +242,15 @@ def knowledge_map(root, body):
                 # Legacy generations stay usable until the next local refresh.
                 words, links, tags = features(documents[path][0], trends=action == "trends")
             day = note_date(path, files[path][1] / 1e9, tz)
-            nodes.append({"path": path, "date": day, "tags": (tags or []) if action == "map" else tags})
+            node = {"path": path, "date": day, "tags": (tags or []) if action == "map" else tags}
+            if rules and tags is not None and eligible(path):
+                try:
+                    mapped = mappings.mapped(vocabulary(documents[path][0]), rules)
+                except ValueError:
+                    mapped = set()
+                if mapped:
+                    node.update(native=tags, mapped=sorted(mapped), tags=sorted(mapped.union(tags)))
+            nodes.append(node)
             terms.append(words)
             targets.append(links)
         if action == "trends":
@@ -248,6 +259,7 @@ def knowledge_map(root, body):
             data = graph(nodes, terms, targets, deadline, health_digests=digests if action == "health" else None)
         if index._inventory(scoped, deadline) != (files, coverage) or settings(Path.home() / CONFIG) != env:
             return {"state": "stale"}
+        mappings.check(policy, env, rules)
         return {"state": "ready", "generation": meta["generation"], "indexedAt": meta["indexed_at"],
                 "scope": sorted({p[0] for p in allowed}), "missing": bool(coverage["missing_roots"]), **data}
     except VaultAccessError as exc:
