@@ -233,21 +233,29 @@ def _signature(info):
 
 
 def _snapshot(policy, raw, *, opener=None):
+    path, data, digest, before = _binary_snapshot(policy, raw, MAX_FILE_BYTES, opener=opener)
+    try:
+        return path, data.decode("utf-8-sig"), digest, before
+    except UnicodeDecodeError:
+        raise VaultAccessError("unsupported_encoding") from None
+
+
+def _binary_snapshot(policy, raw, limit, *, opener=None):
     path = policy.resolve(raw)
     try:
         before = path.lstat()
-        if before.st_size > MAX_FILE_BYTES:
+        if before.st_size > limit:
             raise VaultAccessError("file_too_large")
         with (path.open("rb") if opener is None else opener(path)) as stream:
             opened = os.fstat(stream.fileno())
             if not stat.S_ISREG(opened.st_mode) or _signature(before) != _signature(opened):
                 raise VaultAccessError("source_changed")
             if opener is None:
-                data = stream.read(MAX_FILE_BYTES + 1)
+                data = stream.read(limit + 1)
             else:
                 # Raw Windows reads may be short. Consume the bounded source
                 # completely rather than treating a short read as EOF.
-                chunks, remaining = [], min(MAX_FILE_BYTES + 1, before.st_size + 1)
+                chunks, remaining = [], min(limit + 1, before.st_size + 1)
                 while remaining:
                     chunk = stream.read(remaining)
                     if not chunk:
@@ -262,14 +270,11 @@ def _snapshot(policy, raw, *, opener=None):
                 or len(data) != final.st_size
                 or opened.st_ctime_ns != after.st_ctime_ns or before.st_ctime_ns != final.st_ctime_ns):
             raise VaultAccessError("source_changed")
-        if len(data) > MAX_FILE_BYTES:
+        if len(data) > limit:
             raise VaultAccessError("file_too_large")
-        text = data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        raise VaultAccessError("unsupported_encoding") from None
     except OSError:
         raise VaultAccessError("source_unreadable") from None
-    return path.relative_to(policy.root).as_posix(), text, hashlib.sha256(data).hexdigest(), before
+    return path.relative_to(policy.root).as_posix(), data, hashlib.sha256(data).hexdigest(), before
 
 
 def read_markdown_source(policy, raw, *, deadline=None):
