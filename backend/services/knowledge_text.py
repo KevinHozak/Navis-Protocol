@@ -1,7 +1,7 @@
 """Offset-preserving Markdown views for derived matching. Never use for source reads."""
 import re
 
-LINK = re.compile(r"(?<!!)\[\[([^\]\r\n|#]+)(?:#[^\]|\r\n]*)?(?:\|[^\]\r\n]*)?\]\]")
+LINK = re.compile(r"\[\[([^\[\]\r\n|]+)(?:\|([^\]\r\n]*))?\]\]")
 FENCE = re.compile(r"^(\x60{3,}|~{3,})")
 CODE = re.compile(r"\x60+[^\x60]*\x60+")
 COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.S)

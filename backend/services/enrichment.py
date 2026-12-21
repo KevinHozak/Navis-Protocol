@@ -51,7 +51,7 @@ def preview(policy, env, filters):
     files, coverage = index._inventory(scoped, deadline)
     rows, total, more = page(files, filters, ZoneInfo(policy.timezone))
     notes, options, skipped, seen = {}, [], set(), set()
-    ambiguous = links.duplicate_titles(files)
+    catalog = links.Catalog(files)
 
     def load(path):
         index._check(deadline)
@@ -70,6 +70,8 @@ def preview(policy, env, filters):
             raise VaultAccessError("index_stale")
         for path, _ in rows:
             try:
+                if not catalog.unique(path):
+                    raise ValueError("Ambiguous path")
                 source = load(path)
                 tags, words = analyze(source.text)
             except ValueError:
@@ -91,16 +93,9 @@ def preview(policy, env, filters):
                 if key in seen:
                     continue
                 try:
-                    pair = links.proposal(source, load(target), ambiguous)
+                    pair = links.proposal(source, load(target), catalog)
                 except ValueError:
                     continue
-                if pair:
-                    for item, other in zip(pair["notes"], reversed(pair["notes"])):
-                        name = other["path"][:-3].casefold()
-                        existing = {link.casefold().removesuffix(".md") for link in notes[item["path"]].links}
-                        short = Path(name).name
-                        if name in existing or (short in existing and short not in ambiguous):
-                            item["append"] = ""
                 if pair and any(n["append"] for n in pair["notes"]):
                     pairs.append((key, pair))
             for key, pair in sorted(pairs, key=lambda item: -len(item[1]["topics"]))[:3]:

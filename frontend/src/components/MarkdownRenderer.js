@@ -270,12 +270,10 @@ export default function MarkdownRenderer({ content = '', onToggleCheckbox, onHop
   // Pre-process Obsidian wikilinks into markdown links
   // [[Page Name]] -> [Page Name](hop://Page Name)
   // [[Page Name|Alias]] -> [Alias](hop://Page Name)
-  const processedContent = content.replace(/\[\[([^\]]+)\]\]/g, (match, inner) => {
-    const [destination, label] = inner.split('|');
-    const path = destination.split('#')[0].trim();
-    if (onWikilink && path && !path.includes(':') && !path.includes('\\') &&
-        (/^(Journal|Library)\//.test(path) || !path.includes('/'))) {
-      const index = targets.push({ path, label: label || destination }) - 1;
+  const processedContent = content.replace(/(?<!!)\[\[([^\[\]\r\n]+)\]\]/g, (match, inner) => {
+    if (onWikilink) {
+      const [destination, ...label] = inner.split('|');
+      const index = targets.push({ path: destination.trim(), label: label.join('|') || destination }) - 1;
       return '[Note](hop://wikilink/' + index + ')';
     }
     if (inner.includes('|')) {

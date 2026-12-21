@@ -83,7 +83,7 @@ async function transport(path, options) {
   actions.push(body);
   const response = body.action === 'preview' ? { state: 'ready', pairs: [pair] }
     : body.action === 'apply' ? { state: 'saved' }
-    : { state: 'opened', path: pair.notes[1].path, text: 'Target passage' };
+    : { state: 'opened', path: pair.notes[1].path, text: 'Target passage', line: body.target.includes('#') ? 1 : undefined };
   return { ok: true, json: async () => response };
 }
 vm.runInNewContext(reviewCode, { React, console, exports: reviewExports,
@@ -117,5 +117,11 @@ assert.equal(opened, true);
 assert.match(JSON.stringify(tree.toJSON()), /Target passage/);
 await act(async () => tree.root.findByType('dialog').props.onClose());
 assert.equal(tree.root.findAllByType('dialog').length, 0);
+const relative = '../Reading/Book%23One#Intro';
+await act(async () => tree.update(review('![[scan.pdf]] [[' + relative + '|Read now]]')));
+assert.equal(tree.root.findAllByType('img').length, 0);
+await click('Read now');
+assert.equal(actions.at(-1).target, relative);
+assert.equal(tree.root.findByType('mark').children.join(''), 'Target passage');
 await act(async () => tree.unmount());
 console.log('Wikilink review, dismissal, exact approval and Markdown navigation passed.');
