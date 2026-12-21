@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
+import json
 import re
 import sqlite3
 import time
@@ -54,13 +55,13 @@ def features(text, *, trends=False):
     return [word for word, _ in words.most_common(48)], dict(sorted(links.items())), sorted(tags)
 
 
-def note_date(path, info, tz):
+def note_date(path, modified, tz):
     if path.casefold().startswith("journal/"):
         try:
             return date.fromisoformat(Path(path).stem).isoformat()
         except ValueError:
             pass
-    return datetime.fromtimestamp(info.st_mtime, tz).date().isoformat()
+    return datetime.fromtimestamp(modified, tz).date().isoformat()
 
 
 def trend_report(nodes, terms, tz):
@@ -197,8 +198,9 @@ def knowledge_map(root, body):
         action = body.get("action")
         if action not in ("map", "read", "health", "trends"):
             return {"state": "unavailable"}
-        with index.open_generation(policy, env["NAVIS_MCP_STATE_DIR"], deadline) as (_, meta, recorded, digests):
+        with index.open_generation(policy, env["NAVIS_MCP_STATE_DIR"], deadline) as (db, meta, recorded, digests):
             expected = {p: data for p, data in recorded.items() if p.split("/", 1)[0].casefold() in ROOTS}
+            cached = {} if action == "read" else index.feature_rows(db, meta, digests, deadline)
 
         def snapshot(path):
             index._check(deadline)
@@ -217,19 +219,21 @@ def knowledge_map(root, body):
                 return {"state": "stale"}
             return {"state": "opened", "text": text}
 
-        files, coverage = index._inventory(scoped, deadline)
-        if files != expected:
+        documents = {}
+        files, coverage = index._inventory(scoped, deadline, capture=documents)
+        if files != expected or any(documents[path][1] != digests[path] for path in files):
             return {"state": "stale"}
 
-        def describe(path):
-            text, info = snapshot(path)
-            words, links, tags = features(text, trends=action == "trends")
-            node = {"path": path, "date": note_date(path, info, tz), "tags": (tags or []) if action == "map" else tags}
-            return node, words, links
-
         nodes, terms, targets = [], [], []
-        for node, words, links in index._parallel(describe, sorted(files), deadline):
-            nodes.append(node)
+        for path in sorted(files):
+            index._check(deadline)
+            if path in cached:
+                words, links, tags = json.loads(cached[path])[int(action == "trends")]
+            else:
+                # Legacy generations stay usable until the next local refresh.
+                words, links, tags = features(documents[path][0], trends=action == "trends")
+            day = note_date(path, files[path][1] / 1e9, tz)
+            nodes.append({"path": path, "date": day, "tags": (tags or []) if action == "map" else tags})
             terms.append(words)
             targets.append(links)
         if action == "trends":

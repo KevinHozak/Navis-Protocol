@@ -75,6 +75,22 @@ left alone. Changed or missing generations go through the same atomic rebuild
 as the manual command. A failed check or rebuild returns a nonzero exit code.
 The next scheduled run tries again. The check and build each have a scan budget.
 
+The private database also stores versioned Journal and Library features for
+the knowledge map, health dashboard and trends. Treat these rows as private
+note data. Refresh reuses extraction only when the policy, feature version,
+path, source digest and row checksum still match. New generations include
+only current eligible paths. The FTS database is still published as a complete
+atomic replacement. A vocabulary or extraction change requires incrementing
+`FEATURE_VERSION` in `services/vault_index.py`.
+
+Reading a view never writes the index. The bounded inventory reads each note
+through the same handle used to check its identity and readability. Results
+are held until the directory walk is validated. Views check live digests,
+recompute missing or damaged rows in memory and revalidate inventory and
+configuration before returning. The next maintenance run upgrades legacy
+generations and repairs missing or damaged feature rows. Opening a source
+still performs a fresh single-note read.
+
 The installer creates **Navis Vault MCP Index Refresh** under the signed-in user
 with least privilege and no stored password. It runs every five minutes, skips
 overlap and does not wake the computer. It never replaces an existing task.

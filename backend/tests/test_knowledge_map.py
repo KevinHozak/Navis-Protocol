@@ -1,5 +1,6 @@
 """Disposable graph, adapter and authorization tests. Never read a personal Vault."""
 import ast
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -109,6 +110,106 @@ def test_trends_local_dates_terms_and_coverage(vault):
 
 def health(root):
     return km.knowledge_map(root, {"action": "health"})
+
+
+def test_incremental_features_reuse_and_removal(vault, monkeypatch):
+    import sqlite3
+    from scripts import refresh_vault_index as worker
+
+    db_path = vault.parent / "state/vault-index.db"
+    config = Path.home() / km.CONFIG
+    original = km.index._extract_features
+    calls = []
+
+    def trace(text):
+        calls.append(len(text))
+        return original(text)
+
+    monkeypatch.setattr(km.index, "_extract_features", trace)
+    before = snapshot(vault)
+    cold = [view(vault) for view in (build, health, trends)]
+    assert worker.refresh(config) == "unchanged"
+    rebuild(vault)
+    assert not calls and before == snapshot(vault)
+    with monkeypatch.context() as patch:
+        patch.setattr(km, "features", lambda *a, **kw: pytest.fail("Unexpected parsing"))
+        warm = [view(vault) for view in (build, health, trends)]
+    for a, b in zip(cold, warm):
+        assert a["state"] == b["state"] == "ready"
+        for key in ("generation", "indexedAt"):
+            a.pop(key)
+            b.pop(key)
+        assert a == b
+
+    (vault / GUIDE).write_text("Updated article on exercise habits.")
+    assert worker.refresh(config) == "refreshed"
+    assert calls == [len("Updated article on exercise habits.")]
+    calls.clear()
+    (vault / GUIDE).rename(vault / "Library/New.md")
+    (vault / ALONE).unlink()
+    assert worker.refresh(config) == "refreshed"
+    assert len(calls) == 1
+    with closing(sqlite3.connect(db_path)) as db:
+        paths = {p for p, in db.execute("SELECT path FROM knowledge")}
+    assert paths == {DAY, BRIDGE, TRIP, FARE, "Library/New.md"}
+
+
+@pytest.mark.parametrize("damage", ["old", "corrupt", "missing"])
+def test_feature_fallback_and_repair(vault, monkeypatch, damage):
+    import sqlite3
+    from scripts import refresh_vault_index as worker
+
+    db_path = vault.parent / "state/vault-index.db"
+    report = build(vault)
+    with closing(sqlite3.connect(db_path)) as db, db:
+        if damage == "old":
+            meta = json.loads(db.execute("SELECT value FROM metadata").fetchone()[0])
+            del meta["features"]
+            db.execute("UPDATE metadata SET value=?", (json.dumps(meta),))
+            db.execute("DROP TABLE knowledge")
+        elif damage == "corrupt":
+            db.execute("UPDATE knowledge SET payload='broken' WHERE path=?", (DAY,))
+        else:
+            db.execute("DELETE FROM knowledge WHERE path=?", (DAY,))
+    before = db_path.read_bytes()
+    assert build(vault) == report and db_path.read_bytes() == before
+    assert worker.refresh(Path.home() / km.CONFIG) == "refreshed"
+    monkeypatch.setattr(km, "features", lambda *a, **kw: pytest.fail("Unexpected parsing"))
+    assert build(vault)["nodes"] == report["nodes"]
+
+
+def test_failed_derivation_keeps_previous_generation(vault, monkeypatch):
+    db_path = vault.parent / "state/vault-index.db"
+    before = db_path.read_bytes()
+    (vault / GUIDE).write_text("new text")
+
+    def fail(_):
+        raise OSError("test")
+
+    monkeypatch.setattr(km.index, "_extract_features", fail)
+    with pytest.raises(km.VaultAccessError):
+        rebuild(vault)
+    assert db_path.read_bytes() == before and not list(db_path.parent.glob("*.tmp"))
+    assert build(vault) == {"state": "stale"}
+
+
+def test_capture_rejects_directory_swap_and_discards_partial_data(vault, monkeypatch):
+    policy = VaultPolicy.from_env(km.settings(Path.home() / km.CONFIG))
+    probe = km.index._probe_file
+    captured = {}
+
+    def swap(item):
+        result = probe(item)
+        if item[0] == GUIDE:
+            folder = (vault / GUIDE).parent
+            folder.rename(vault / "moved")
+            folder.mkdir()
+        return result
+
+    monkeypatch.setattr(km.index, "_probe_file", swap)
+    with pytest.raises(km.VaultAccessError):
+        km.index._inventory(policy, time.monotonic() + 5, capture=captured)
+    assert not captured
 
 
 def test_health_findings(vault):
