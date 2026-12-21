@@ -102,6 +102,7 @@ def discover(root, body):
                 return {"state": "unavailable"}
             active_digest = None
         strategy = Discovery(source, passage, active_digest)
+        strategy.semantic_query = passage
         if len(strategy.keys) < 2:
             return {"state": "empty"}
         matches = search_vault(policy, env.get("NAVIS_MCP_STATE_DIR"), {"limit": 20},

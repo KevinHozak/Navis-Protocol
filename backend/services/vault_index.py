@@ -353,6 +353,8 @@ def rebuild_index(policy, state_directory, *, deadline=None):
                     db.execute("INSERT INTO knowledge VALUES (?, ?, ?)", (relative, payload, checksum))
                 db.execute("INSERT INTO files VALUES (?, ?, ?, ?, ?, ?)", (relative, *expected, digest))
                 db.execute("INSERT INTO notes(path, content) VALUES (?, ?)", (relative, text))
+            from services.semantic import build
+            build(policy, state, db, meta, documents, deadline)
             db.execute("INSERT INTO metadata VALUES (?)", (json.dumps(meta),))
             db.commit()
         current, now_coverage = _inventory(policy, deadline)
@@ -554,6 +556,11 @@ def search_vault(policy, state_directory, arguments, *, deadline=None, discovery
                     truncated = True
                     break
                 data.append(item)
+            semantic_hits = None
+            if discovery and getattr(discovery, "semantic_query", None) and meta.get("semantic"):
+                from services.semantic import configuration, supplement
+                state = _state_directory(policy, state_directory)
+                semantic_hits = supplement(policy, state, db, meta, digests, files, discovery, deadline)
             final_policy = _scope_policy(policy, subtree, deadline) if subtree is not None else policy
             if final_policy.allowed != validation_policy.allowed:
                 raise VaultAccessError("index_stale")
@@ -564,6 +571,8 @@ def search_vault(policy, state_directory, arguments, *, deadline=None, discovery
                 raise VaultAccessError("index_stale")
             if discovery:
                 _check(deadline)
+                if semantic_hits and configuration(policy, state, FEATURE_VERSION) == semantic_hits[0]:
+                    discovery.matches.update(semantic_hits[1])
                 return discovery.results()
             result = {"status": "ok", "data": {"matches": data},
                       "coverage": index_coverage, "truncated": truncated, "continuation": None}

@@ -49,6 +49,11 @@ def unchanged(policy, state, deadline):
             ).fetchall()
             if len(rows) > index.MAX_NOTES:
                 return False
+            from services.semantic import configuration
+            config = configuration(policy, state, index.FEATURE_VERSION)
+            pilot = meta.get("semantic", {})
+            if not isinstance(pilot, dict) or pilot.get("key") != (config[0] if config else None):
+                return False
             wanted = {r[0]: r[5] for r in rows if index._knowledge_path(r[0])}
             if index.feature_rows(db, meta, wanted, deadline).keys() != wanted.keys():
                 return False

@@ -134,7 +134,9 @@ export default function RelatedNotes({ source = '', children, revision }) {
         {result.matches.map(match => <details key={match.path} className="min-w-0 rounded-lg border border-white/10 p-2 [overflow-wrap:anywhere] open:col-span-full">
           <summary className="cursor-pointer text-xs text-cyan-200">
             <span className="underline">{match.path} · L{match.line}</span>
-            <span className="mt-1 block text-white/70">Shared topics · {match.reason.join(', ')}</span>
+            <span className="mt-1 block text-white/70">{match.similarity != null
+              ? 'Local semantic match · cosine ' + match.similarity.toFixed(2)
+              : 'Shared topics · ' + match.reason.join(', ')}</span>
             <span className="mt-1 block text-white/90">{match.excerpt}</span>
           </summary>
           <p className="mt-2 whitespace-pre-wrap border-l-2 border-cyan-400/50 pl-3 text-white">{match.passage}</p>

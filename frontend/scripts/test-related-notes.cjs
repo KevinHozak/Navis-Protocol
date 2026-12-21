@@ -50,7 +50,11 @@ const ready = path => ({ state: 'ready', matches: [{ path, line: 3, excerpt: 'ex
   await act(async () => requests[0].finish(ready('obsolete.md')));
   assert.doesNotMatch(tree(), /obsolete/);
   assert.equal(requests[1].passage, visible);
-  await act(async () => requests[1].finish(ready('Library/Guide.md')));
+  const response = ready('Library/Guide.md');
+  response.matches.push({ path: 'Library/Other.md', line: 7, similarity: 0.725,
+    reason: [], excerpt: 'similar excerpt', passage: 'original wording' });
+  await act(async () => requests[1].finish(response));
+  assert.match(tree(), /Shared topics.*Local semantic match.*original wording/);
   assert.match(tree(), /Guide.md.*excerpt.*full passage/);
   await act(async () => root.update(element('Library/B.md')));
   assert.doesNotMatch(tree(), /Guide.md/);
