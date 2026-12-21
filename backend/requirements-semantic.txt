@@ -1,0 +1,4 @@
+# Optional CPU pilot. Install only in the local index and Library runtimes.
+numpy==2.5.5
+onnxruntime==1.32.0
+tokenizers==0.22.2

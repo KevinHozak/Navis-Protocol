@@ -1,5 +1,6 @@
 # Standalone Vault MCP server
 
+For the optional CPU similarity experiment, see [Local semantic pilot](vault-semantic.md).
 For scoring rules and fixture results, see [Matching text and source evidence](vault-matching.md).
 For sector classification of existing Library tags, see [Tag mappings](vault-tag-mappings.md).
 For local PDF and text extraction, see [Library document search](vault-documents.md).
