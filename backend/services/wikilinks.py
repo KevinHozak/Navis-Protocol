@@ -11,6 +11,7 @@ import time
 
 from services.combat_completion import atomic_bytes
 from services.discovery import Discovery, concepts
+from services.knowledge_text import LINK, matching_lines
 from services.vault_access import (
     MAX_FILE_BYTES, VaultAccessError, VaultPolicy, _no_links, _path_input, _snapshot,
 )
@@ -18,7 +19,6 @@ from services.vault_index import _check, _inventory, _state_directory, search_va
 from services.vault_limits import scan_timeout_seconds
 from services.vault_settings import settings
 
-LINK = re.compile(r"(?<!!)\[\[([^\]\r\n|#]+)(?:#[^\]|\r\n]*)?(?:\|[^\]\r\n]*)?\]\]")
 BOM = b"\xef\xbb\xbf"
 CONFIG = ".codex/config.toml"
 
@@ -39,30 +39,6 @@ def kind(path):
     return None
 
 
-def prose(text):
-    """Ignore front matter, fenced examples and inline code."""
-    lines = text.splitlines()
-    metadata = bool(lines and lines[0].strip() == "---")
-    fence = None
-    for number, line in enumerate(lines, 1):
-        stripped = line.strip()
-        if metadata:
-            if number > 1 and stripped in ("---", "..."):
-                metadata = False
-            continue
-        if fence:
-            if stripped.startswith(fence) and not stripped.strip(fence[0]):
-                fence = None
-            continue
-        marker = re.match(r"^(\x60{3,}|~{3,})", stripped)
-        if marker:
-            fence = marker[1]
-        elif not line.startswith(("    ", "\t")):
-            yield number, re.sub(r"\x60+[^\x60]*\x60+", "", line)
-    if metadata or fence:
-        raise ValueError("Unclosed Markdown block")
-
-
 @dataclass
 class Note:
     path: str
@@ -72,12 +48,12 @@ class Note:
     def __post_init__(self):
         self.links = set()
         self.windows = []
-        for number, line in prose(self.text):
+        lines = self.text.splitlines()
+        for number, line, scoring in matching_lines(self.text):
             self.links.update(m[1].strip().removesuffix(".md") for m in LINK.finditer(line))
-            line = LINK.sub("", line)
-            for start in range(0, len(line), 180):
-                sample = line[start:start + 260].strip()
-                words = set(concepts(sample))
+            for start in range(0, len(scoring), 180):
+                sample = lines[number - 1][start:start + 260].strip()
+                words = set(concepts(scoring[start:start + 260]))
                 if len(words) >= 3:
                     self.windows.append((number, sample, words))
         self.windows = sorted(self.windows, key=lambda w: -len(w[2]))[:48]
@@ -136,7 +112,7 @@ def proposal(left, right, ambiguous):
 class Candidates(Discovery):
     def __init__(self, source):
         self.note = source
-        super().__init__(source.path, " ".join(w[1] for w in source.windows), source.digest)
+        super().__init__(source.path, "", source.digest, keys=(key for w in source.windows for key in sorted(w[2])))
         self.pairs = []
         self.ambiguous = None
 

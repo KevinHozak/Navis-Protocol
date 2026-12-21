@@ -24,7 +24,7 @@ from services.vault_access import (
 
 SCHEMA = 1
 # Bump when the feature extractor, vocabulary or payload format changes.
-FEATURE_VERSION = 2
+FEATURE_VERSION = 3
 MAX_NOTES = 20000
 MAX_ENTRIES = 50000
 MAX_INDEX_BYTES = 64 * 1024 * 1024
