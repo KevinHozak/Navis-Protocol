@@ -2,7 +2,6 @@
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
-import re
 import sqlite3
 import time
 
@@ -13,7 +12,8 @@ from services.vault_access import MAX_FILE_BYTES, VaultAccessError, VaultPolicy,
 from services.tag_metadata import vocabulary
 from services.vault_limits import scan_timeout_seconds
 from services.vault_settings import settings
-from services.wikilinks import CONFIG, prose, review_lock, verify
+from services.knowledge_text import matching_lines
+from services.wikilinks import CONFIG, review_lock, verify
 
 # Each synonym family contributes at most one vote. A single topic is too weak.
 AREAS = {
@@ -35,20 +35,13 @@ AREAS = {
 }
 PROFILES = {f"#area/{area}": [set(concepts(group)) for group in groups]
             for area, groups in AREAS.values()}
-INLINE = re.compile(r"(?<![\w/\\])#area/[\w-]+(?![\w/-])", re.I)
 
 
 def analyze(text):
     words = set()
     tags = {"#" + key for key in vocabulary(text)} if "area/" in text.lower() else set()
-    references = False
-    visible = re.sub(r"<!--.*?-->", "", text, flags=re.S)
-    if "<!--" in visible:
-        raise ValueError("Unclosed comment")
-    for _, line in prose(visible):
-        references |= line.strip() == "## Selected source references"
-        if not references:
-            words.update(concepts(INLINE.sub("", line)))
+    for _, _, scoring in matching_lines(text):
+        words.update(concepts(scoring))
     return tags & PROFILES.keys(), words - {"reviewed", "findings", "uncertainty", "disagreements",
                                             "practical", "application", "references", "selected", "source"}
 

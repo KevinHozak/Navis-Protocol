@@ -4,46 +4,34 @@ from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 import json
-import re
 import sqlite3
 import time
 from zoneinfo import ZoneInfo
 
 from services import vault_index as index
-from services.area_tags import INLINE, analyze, eligible
+from services.area_tags import analyze, eligible
 from services.discovery import concepts
 from services.vault_access import VaultAccessError, VaultPolicy, _path_input, _snapshot
 from services.vault_limits import scan_timeout_seconds
 from services.vault_settings import settings
-from services.wikilinks import CONFIG, LINK, prose
+from services.knowledge_text import LINK, matching_lines
+from services.wikilinks import CONFIG
 
 ROOTS = ("journal", "library")
 COMMON = set("note journal library daily entry section review reviewed findings practical application "
-             "source selected references uncertainty disagreements https http www com sha".split())
+             "source selected references uncertainty disagreements".split())
 
 
 def features(text, *, trends=False):
     # Avoid interpreting link destinations, front matter, or code as shared subjects.
     words, links = Counter(), {}
     try:
-        if trends:
-            text = re.sub(r"<!--.*?-->", " ", text, flags=re.S)
-            if "<!--" in text:
-                raise ValueError("Unclosed comment")
         tags = analyze(text)[0] if "area/" in text.lower() else set()
-        references = False
-        for number, line in prose(text):
-            if line.strip() == "## Selected source references":
-                references = True
-            if trends and (references or re.match(r"^#{1,6}\s", line.strip())):
-                continue
+        for number, line, scoring in matching_lines(text, trends=trends):
             for match in LINK.finditer(line):
                 name = match[1].strip().casefold().removesuffix(".md")
                 links.setdefault(name, number)
-            if references:
-                continue
-            visible = INLINE.sub("", LINK.sub("", line))
-            words.update(concepts(re.sub(r"https?://\S+", "", visible)))
+            words.update(concepts(scoring))
     except ValueError:
         # An unclosed fence must not make the note or its existence disappear.
         return [], {}, None

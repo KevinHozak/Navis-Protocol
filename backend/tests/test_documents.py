@@ -45,6 +45,15 @@ def run(root, query="", **kwargs):
     return km.knowledge_map(root, dict(action="documents", query=query, **kwargs))
 
 
+def test_literal_document_search_keeps_urls_out_of_shared_terms(vault):
+    second = "Library/link.txt"
+    (vault/TXT).write_text("Map https://example.org/archive/download.pdf")
+    (vault/second).write_text("Pottery https://example.org/archive/download.pdf")
+    approve(vault, TXT, second)
+    result = run(vault, "download")
+    assert len(result["hits"]) == 2 and result["topics"] == []
+
+
 def test_citations(vault):
     assert run(vault)["state"] == "unconfigured"
     (vault/PDF).write_bytes(pdf())

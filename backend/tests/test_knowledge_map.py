@@ -154,7 +154,7 @@ def test_incremental_features_reuse_and_removal(vault, monkeypatch):
     assert paths == {DAY, BRIDGE, TRIP, FARE, "Library/New.md"}
 
 
-@pytest.mark.parametrize("damage", ["old", "corrupt", "missing"])
+@pytest.mark.parametrize("damage", ["old", "previous_version", "corrupt", "missing"])
 def test_feature_fallback_and_repair(vault, monkeypatch, damage):
     import sqlite3
     from scripts import refresh_vault_index as worker
@@ -167,6 +167,11 @@ def test_feature_fallback_and_repair(vault, monkeypatch, damage):
             del meta["features"]
             db.execute("UPDATE metadata SET value=?", (json.dumps(meta),))
             db.execute("DROP TABLE knowledge")
+        elif damage == "previous_version":
+            meta = json.loads(db.execute("SELECT value FROM metadata").fetchone()[0])
+            meta["features"] = 2
+            db.execute("UPDATE metadata SET value=?", (json.dumps(meta),))
+            db.execute("UPDATE knowledge SET payload='broken'")
         elif damage == "corrupt":
             db.execute("UPDATE knowledge SET payload='broken' WHERE path=?", (DAY,))
         else:

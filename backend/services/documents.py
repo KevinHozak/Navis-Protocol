@@ -13,6 +13,7 @@ import sys
 import time
 
 from services import vault_index as index
+from services.knowledge_text import matching_lines
 from services.vault_access import (
     VaultAccessError, VaultPolicy, _binary_snapshot, _no_links, _parts, _path_input, _snapshot,
 )
@@ -114,7 +115,7 @@ def search(db, query):
     if len(terms) > 12 or (query.strip() and not terms):
         raise ValueError
     # Literal tokens only. Show repeated terms for discovery across distinct sources.
-    db.execute("CREATE VIRTUAL TABLE vocabulary USING fts5vocab(pages, 'instance')")
+    db.execute("CREATE VIRTUAL TABLE vocabulary USING fts5vocab(subjects, 'instance')")
     topics = db.execute("""
         SELECT term, count(DISTINCT source) AS sources FROM vocabulary
         JOIN origins ON origins.rowid=vocabulary.doc
@@ -152,6 +153,7 @@ def documents(policy, directory, body, deadline):
         db.execute("PRAGMA temp_store=MEMORY")
         db.execute("CREATE VIRTUAL TABLE pages USING fts5(content, source UNINDEXED, number UNINDEXED, method UNINDEXED)")
         db.execute("CREATE TABLE origins(source INTEGER)")
+        db.execute("CREATE VIRTUAL TABLE subjects USING fts5(content, content='')")
         for item in items:
             index._check(deadline)
             try:
@@ -186,6 +188,12 @@ def documents(policy, directory, body, deadline):
             for number, (method, text) in enumerate(pages, 1):
                 counts[method] += 1
                 if text:
+                    # Topic discovery uses cleaned text. Literal search keeps the original page.
+                    try:
+                        subject = " ".join(s for _, _, s in matching_lines(text))
+                    except ValueError:
+                        subject = ""
+                    db.execute("INSERT INTO subjects VALUES(?)", (subject,))
                     db.execute("INSERT INTO origins VALUES(?)", (position,))
                     db.execute("INSERT INTO pages VALUES(?,?,?,?)",
                                (text, position, number if kind == ".pdf" else None, method))

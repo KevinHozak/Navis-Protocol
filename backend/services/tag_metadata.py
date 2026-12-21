@@ -4,7 +4,7 @@ import csv
 import re
 import unicodedata
 
-from services.wikilinks import prose
+from services.knowledge_text import prose
 
 FIELD = re.compile(r"^\s*[*_]{0,2}tags?[*_]{0,2}\s*:[*_]{0,2}\s*(.*)$", re.I)
 HASH = re.compile(r"(?<![\w/\\?=&])#([^\W\d][\w+./-]{0,79})(?![\w+/-])")
