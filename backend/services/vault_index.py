@@ -23,6 +23,8 @@ from services.vault_access import (
 )
 
 SCHEMA = 1
+# Bump when the feature extractor, vocabulary or payload format changes.
+FEATURE_VERSION = 1
 MAX_NOTES = 20000
 MAX_ENTRIES = 50000
 MAX_INDEX_BYTES = 64 * 1024 * 1024
@@ -65,12 +67,13 @@ def _directory_signature(info):
 
 
 def _probe_file(item):
-    """Probe readability and pathname/handle identity, without reading content.
+    """Probe readability and identity, optionally capturing the validated bytes.
 
     Paths come only from the component-validated walk. Every directory in that
     walk is pinned and revalidated before this inventory may be returned.
     """
-    relative, path = item
+    relative, path = item[:2]
+    capture = len(item) == 3
     try:
         before = path.lstat()  # DirEntry metadata lacks inode/device on Windows.
         if _is_link(before) or not stat.S_ISREG(before.st_mode):
@@ -81,12 +84,29 @@ def _probe_file(item):
             opened = os.fstat(stream.fileno())
             if not stat.S_ISREG(opened.st_mode) or _signature(before) != _signature(opened):
                 raise VaultAccessError("source_changed")
+            if capture:
+                if before.st_size != item[2]:
+                    raise VaultAccessError("source_changed")
+                # Raw Windows handles allow short reads. Check EOF as well.
+                raw = bytearray()
+                while len(raw) <= before.st_size:
+                    part = stream.read(before.st_size + 1 - len(raw))
+                    if not part:
+                        break
+                    raw.extend(part)
+                if len(raw) != before.st_size:
+                    raise VaultAccessError("source_changed")
             after = os.fstat(stream.fileno())
         final = path.lstat()
         if (_is_link(final) or not stat.S_ISREG(final.st_mode) or _signature(before) != _signature(after)
                 or _signature(after) != _signature(final)
                 or opened.st_ctime_ns != after.st_ctime_ns or before.st_ctime_ns != final.st_ctime_ns):
             raise VaultAccessError("source_changed")
+        if capture:
+            try:
+                return relative, _metadata(final), (raw.decode("utf-8-sig"), hashlib.sha256(raw).hexdigest())
+            except UnicodeDecodeError:
+                raise VaultAccessError("unsupported_encoding") from None
         return relative, _metadata(final)
     except FileNotFoundError:
         raise VaultAccessError("source_changed") from None
@@ -139,8 +159,9 @@ def _scope_policy(policy, subtree, deadline):
     return replace(policy, allowed=tuple(sorted(set(roots))))
 
 
-def _inventory(policy, deadline):
-    """Bound discovery before content reads; excluded subtrees are never entered."""
+def _inventory(policy, deadline, *, capture=None):
+    """Publish captured text and digests only after validating the entire walk."""
+    sizes = {}
     policy.require_root()
     coverage = policy.coverage()
     files, visited, directories, candidates = {}, set(), {}, {}
@@ -176,7 +197,7 @@ def _inventory(policy, deadline):
                         components = _parts(raw)
                     except VaultAccessError:
                         continue
-                    if not policy.allows(components):
+                    if tuple(rel.split("/")) != components or not policy.allows(components):
                         continue
                     info = entry.stat(follow_symlinks=False)
                     if _is_link(info):
@@ -188,13 +209,22 @@ def _inventory(policy, deadline):
                             raise VaultAccessError("file_too_large")
                         if rel not in candidates:
                             total_bytes += info.st_size
+                        sizes[rel] = info.st_size
                         candidates[rel] = Path(entry.path)
                         if len(candidates) > MAX_NOTES or total_bytes > MAX_INDEX_BYTES:
                             raise VaultAccessError("inventory_limit_exceeded")
         # Still open every permitted note, including nonmatches. Drive I/O is
         # parallelized; no TTL/readability cache can hide permission changes.
-        for relative, metadata in _parallel(_probe_file, candidates.items(), deadline):
+        if capture is None:
+            work = candidates.items()
+        else:
+            work = ((key, path, sizes[key]) for key, path in candidates.items())
+        documents = {}
+        for result in _parallel(_probe_file, work, deadline):
+            relative, metadata = result[:2]
             files[relative] = metadata
+            if capture is not None:
+                documents[relative] = result[2]
         if sum(meta[0] for meta in files.values()) > MAX_INDEX_BYTES:
             raise VaultAccessError("inventory_limit_exceeded")
         for directory, expected in directories.items():
@@ -209,6 +239,8 @@ def _inventory(policy, deadline):
     except OSError:
         policy.require_root()
         raise VaultAccessError("source_unreadable") from None
+    if capture is not None:
+        capture.update(documents)
     return files, coverage
 
 
@@ -245,17 +277,64 @@ def _state_directory(policy, configured, *, create=False):
     return path
 
 
+def _knowledge_path(path):
+    return path.split("/", 1)[0].casefold() in ("journal", "library")
+
+
+def _feature_checksum(path, digest, payload):
+    return hashlib.sha256(json.dumps([FEATURE_VERSION, path, digest, payload],
+                                     ensure_ascii=False).encode("utf8")).hexdigest()
+
+
+def feature_rows(db, meta, digests, deadline):
+    """Optional acceleration only. Callers still validate all live bytes."""
+    if meta.get("features") != FEATURE_VERSION:
+        return {}
+    rows = {}
+    try:
+        for path, payload, checksum in db.execute(
+                "SELECT path, payload, checksum FROM knowledge LIMIT ?", (MAX_NOTES + 1,)):
+            _check(deadline)
+            if path in digests and checksum == _feature_checksum(path, digests[path], payload):
+                rows[path] = payload
+    except (sqlite3.DatabaseError, ValueError, TypeError):
+        _check(deadline)
+        return {}
+    return rows
+
+
+def _previous_features(policy, state_directory, documents, deadline):
+    try:
+        with open_generation(policy, state_directory, deadline) as (db, meta, _, old):
+            same = {path: digest for path, (_, digest) in documents.items()
+                    if _knowledge_path(path) and digest == old.get(path)}
+            return feature_rows(db, meta, same, deadline)
+    except (VaultAccessError, sqlite3.DatabaseError, ValueError, TypeError):
+        _check(deadline)
+        return {}
+
+
+def _extract_features(text):
+    # Late import keeps ordinary MCP search independent of the Library UI.
+    from services.knowledge_map import features
+    regular = features(text)
+    words, _, tags = features(text, trends=True)
+    return json.dumps([regular, [words, {}, tags]], ensure_ascii=False, separators=(",", ":"))
+
+
 def rebuild_index(policy, state_directory, *, deadline=None):
     """Publish a complete generation atomically; leave the previous one on failure."""
     deadline = time.monotonic() + 10 if deadline is None else deadline
     policy.require_root()
-    files, coverage = _inventory(policy, deadline)
+    documents = {}
+    files, coverage = _inventory(policy, deadline, capture=documents)
     state = _state_directory(policy, state_directory, create=True)
+    previous = _previous_features(policy, state_directory, documents, deadline)
     temporary = None
     try:
         fd, temporary = tempfile.mkstemp(prefix=".vault-index-", suffix=".tmp", dir=state)
         os.close(fd)
-        meta = {"schema": SCHEMA, "policy": _fingerprint(policy), "generation": uuid.uuid4().hex,
+        meta = {"schema": SCHEMA, "features": FEATURE_VERSION, "policy": _fingerprint(policy), "generation": uuid.uuid4().hex,
                 "indexed_at": datetime.now(timezone.utc).isoformat(), "missing_roots": coverage["missing_roots"]}
         with closing(sqlite3.connect(temporary, timeout=1)) as db:
             db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
@@ -264,17 +343,14 @@ def rebuild_index(policy, state_directory, *, deadline=None):
             db.execute("CREATE TABLE metadata (value TEXT NOT NULL)")
             db.execute("CREATE TABLE files (path TEXT PRIMARY KEY, size INTEGER, modified INTEGER, device TEXT, inode TEXT, digest TEXT)")
             db.execute("CREATE VIRTUAL TABLE notes USING fts5(path UNINDEXED, content, tokenize='unicode61')")
-            def snapshot(item):
+            db.execute("CREATE TABLE knowledge (path TEXT PRIMARY KEY, payload TEXT, checksum TEXT)")
+            for relative, expected in sorted(files.items()):
                 _check(deadline)
-                relative, expected = item
-                _, text, digest, info = _snapshot(policy, _path_input(relative), opener=_open_probe)
-                _check(deadline)
-                if _metadata(info) != expected:
-                    raise VaultAccessError("source_changed")
-                return relative, expected, text, digest
-
-            for relative, expected, text, digest in _parallel(snapshot, sorted(files.items()), deadline):
-                _check(deadline)
+                text, digest = documents[relative]
+                if _knowledge_path(relative):
+                    payload = previous.get(relative) or _extract_features(text)
+                    checksum = _feature_checksum(relative, digest, payload)
+                    db.execute("INSERT INTO knowledge VALUES (?, ?, ?)", (relative, payload, checksum))
                 db.execute("INSERT INTO files VALUES (?, ?, ?, ?, ?, ?)", (relative, *expected, digest))
                 db.execute("INSERT INTO notes(path, content) VALUES (?, ?)", (relative, text))
             db.execute("INSERT INTO metadata VALUES (?)", (json.dumps(meta),))

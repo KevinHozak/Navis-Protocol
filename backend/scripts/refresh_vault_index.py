@@ -41,6 +41,7 @@ def unchanged(policy, state, deadline):
                 return False
             meta = json.loads(metadata[0][0])
             if (not isinstance(meta, dict) or meta.get("schema") != index.SCHEMA
+                    or meta.get("features") != index.FEATURE_VERSION
                     or meta.get("policy") != index._fingerprint(policy)):
                 return False
             rows = db.execute(
@@ -48,20 +49,19 @@ def unchanged(policy, state, deadline):
             ).fetchall()
             if len(rows) > index.MAX_NOTES:
                 return False
+            wanted = {r[0]: r[5] for r in rows if index._knowledge_path(r[0])}
+            if index.feature_rows(db, meta, wanted, deadline).keys() != wanted.keys():
+                return False
     except (sqlite3.DatabaseError, ValueError, TypeError):
         index._check(deadline)
         return False
-    files, coverage = index._inventory(policy, deadline)
+    documents = {}
+    files, coverage = index._inventory(policy, deadline, capture=documents)
     if (len(files) != len(rows) or coverage["missing_roots"] != meta.get("missing_roots")
             or files != {row[0]: row[1:5] for row in rows}):
         return False
 
-    def matches(row):
-        index._check(deadline)
-        _, _, digest, info = index._snapshot(policy, index._path_input(row[0]), opener=index._open_probe)
-        return digest == row[5] and index._metadata(info) == row[1:5]
-
-    return all(index._parallel(matches, rows, deadline))
+    return all(documents[row[0]][1] == row[5] for row in rows)
 
 
 def refresh(config):
