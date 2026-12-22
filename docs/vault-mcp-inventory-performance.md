@@ -19,10 +19,10 @@ Repeated ancestor checks and serial per-file Drive operations dominated traversa
 The inventory now validates path components and exclusions during traversal,
 pins directory identities, probes **every** permitted note for readability with
 eight bounded I/O workers, then revalidates directories, configured-root
-coverage and the Vault root. There are at most sixteen pending probe/snapshot
-results per operation. No per-call work is retained as a freshness or permission
-cache. Search still inventories the complete allowed scope before and after
-querying; a root filter does not hide changes elsewhere in the indexed scope.
+coverage and the Vault root. At most sixteen tasks are pending per
+operation. Rebuilds keep one snapshot per task. No per-call work is retained as a freshness or permission
+cache. An unfiltered search inventories the entire allowed scope before and
+after lookup. Explicitly scoped searches report which roots were validated.
 
 Atomic rebuilds snapshot source content with the same bounded I/O pipeline;
 only the owner thread writes SQLite. Every content snapshot keeps the shared
@@ -153,3 +153,15 @@ newly exclude it. The filter checks that deny, private names, component syntax
 and the escaped full-path length. Descending into a directory validates its
 full path again. No directory decisions survive an inventory pass. Both
 inventories still open every eligible file and verify identity and readability.
+
+Large search inventories group up to 16 metadata probes per task. Small walks keep
+individual tasks so workers can still run concurrently. Every probe checks
+its deadline and validates a fresh handle. Results stay in inventory order.
+The two passes of a single search share a set of exact component names that
+passed syntax and private-name checks. Parent denies and escaped length limits
+are evaluated before consulting that set, even for a repeated filename.
+
+No filename set, metadata or readability result is retained for the next
+request. An unchanged index generation or directory timestamp cannot prove
+continued access to individual notes. A warm request still validates both
+inventories, including nonmatching notes.

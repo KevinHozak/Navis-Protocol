@@ -122,12 +122,12 @@ def test_scoped_search_revalidates_after_query_and_keeps_file_filters(indexed, m
     assert search(indexed, "red", root="Documentation/one.md")["data"]["matches"][0]["path"] == "Documentation/one.md"
     original = index._inventory
     calls = 0
-    def changed(scoped_policy, deadline):
+    def changed(scoped_policy, deadline, **kwargs):
         nonlocal calls
         calls += 1
         if calls == 2:
             (policy.root / "Documentation/one.md").write_text("changed", encoding="utf-8")
-        return original(scoped_policy, deadline)
+        return original(scoped_policy, deadline, **kwargs)
     monkeypatch.setattr(index, "_inventory", changed)
     assert code(lambda: search(indexed, "absent", root="Documentation")) == "index_stale"
 
@@ -397,12 +397,12 @@ def test_search_revalidates_after_query_even_without_matches(indexed, monkeypatc
     original = index._inventory
     calls = 0
 
-    def changing(policy, deadline):
+    def changing(policy, deadline, **kwargs):
         nonlocal calls
         calls += 1
         if calls == 2:
             (policy.root / "Journal" / "two.md").write_text("changed content", encoding="utf-8")
-        return original(policy, deadline)
+        return original(policy, deadline, **kwargs)
 
     monkeypatch.setattr(index, "_inventory", changing)
     assert code(lambda: search(indexed, "no-match")) == "index_stale"
@@ -579,3 +579,62 @@ def test_second_pass_rechecks_nonmatch_after_lookup(indexed, monkeypatch):
     monkeypatch.setattr(index, "_open_probe", revoke)
     assert code(lambda: search(indexed, "orchard")) == "source_unreadable"
     assert len(checks) == 2
+
+
+def test_name_reuse_still_checks_parent_denies_and_length(tmp_path):
+    policy = VaultPolicy.from_env(config(tmp_path, NAVIS_MCP_ALLOWED_ROOTS='["Library"]',
+                                         NAVIS_MCP_DENIED_PATHS='["Library/Other/Denied.md"]'))
+    names = set()
+    accepts = policy.child_filter(("Library",), valid_names=names)
+    assert accepts("Denied.md") and accepts("long-component-name.md")
+    assert not accepts("bad/name") and not accepts(".hidden")
+    assert names == {"Denied.md", "long-component-name.md"}
+    assert not policy.child_filter(("Library", "Other"), valid_names=names)("Denied.md")
+    assert not policy.child_filter(("Library", "x" * 1000), valid_names=names)("long-component-name.md")
+
+
+def test_batched_nonmatch_revocation_after_success(indexed, monkeypatch):
+    policy, state, _ = indexed
+    folder = policy.root / "Journal"
+    for n in range(67):
+        (folder / f"extra-{n}.md").write_text("unrelated", encoding="utf-8")
+    index.rebuild_index(policy, state)
+    original = index._open_probe
+    target = folder / "extra-61.md"
+    calls = []
+
+    def revoke(path):
+        if path == target:
+            calls.append(path)
+            if len(calls) == 4:
+                raise PermissionError
+        return original(path)
+
+    monkeypatch.setattr(index, "_open_probe", revoke)
+    assert search(indexed, "orchard")["data"]["matches"]
+    assert code(lambda: search(indexed, "orchard")) == "source_unreadable"
+    assert len(calls) == 4
+
+
+def test_batch_preserves_order_and_partial_tail(monkeypatch):
+    monkeypatch.setattr(index, "_probe_file", lambda item: item)
+    items = list(range(263))
+    assert list(index._probe_batches(iter(items), len(items), time.monotonic() + 5)) == items
+
+
+def test_search_batches_never_queue_rebuild_snapshots(indexed, monkeypatch):
+    policy, state, _ = indexed
+    original = index._probe_batches
+    calls = []
+
+    def observe(work, count, deadline):
+        calls.append(count)
+        for item in original(work, count, deadline):
+            assert len(item) == 2
+            yield item
+
+    monkeypatch.setattr(index, "_probe_batches", observe)
+    index.rebuild_index(policy, state)
+    assert not calls
+    search(indexed, "orchard")
+    assert calls == [2, 2]

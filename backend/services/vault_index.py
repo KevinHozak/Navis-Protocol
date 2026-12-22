@@ -31,6 +31,7 @@ MAX_INDEX_BYTES = 64 * 1024 * 1024
 MAX_DB_BYTES = 256 * 1024 * 1024
 CHECKOUT = Path(__file__).resolve().parents[2]
 IO_WORKERS = 8
+PROBE_BATCH = 16
 
 
 def _check(deadline):
@@ -56,6 +57,27 @@ def _parallel(function, items, deadline):
                 raise VaultAccessError("deadline_exceeded") from None
             for item in islice(iterator, 1):
                 pending.append(pool.submit(function, item))
+
+
+def _probe_batches(items, count, deadline):
+    """Amortize scheduling on large walks without changing per-file checks."""
+    size = min(PROBE_BATCH, max(1, count // (IO_WORKERS * 2)))
+    if size == 1:
+        yield from _parallel(_probe_file, items, deadline)
+        return
+
+    def probe(batch):
+        rows = []
+        for item in batch:
+            _check(deadline)
+            rows.append(_probe_file(item))
+        return rows
+
+    iterator = iter(items)
+    batches = iter(lambda: tuple(islice(iterator, size)), ())
+    for rows in _parallel(probe, batches, deadline):
+        _check(deadline)
+        yield from rows
 
 
 def _open_probe(path):
@@ -159,7 +181,7 @@ def _scope_policy(policy, subtree, deadline):
     return replace(policy, allowed=tuple(sorted(set(roots))))
 
 
-def _inventory(policy, deadline, *, capture=None):
+def _inventory(policy, deadline, *, capture=None, search_names=None):
     """Publish captured text and digests only after validating the entire walk."""
     sizes = {}
     policy.require_root()
@@ -186,7 +208,7 @@ def _inventory(policy, deadline, *, capture=None):
             if _is_link(info) or not stat.S_ISDIR(info.st_mode):
                 raise VaultAccessError("source_changed")
             directories[directory] = _directory_signature(info)
-            accepts = policy.child_filter(parts)
+            accepts = policy.child_filter(parts, valid_names=search_names)
             prefix = relative + "/"
             with os.scandir(directory) as children:
                 for entry in children:
@@ -217,8 +239,13 @@ def _inventory(policy, deadline, *, capture=None):
             work = candidates.items()
         else:
             work = ((key, path, sizes[key]) for key, path in candidates.items())
+        # Batch only search metadata. Rebuilds still queue one snapshot per task.
+        if search_names is not None and capture is None:
+            results = _probe_batches(work, len(candidates), deadline)
+        else:
+            results = _parallel(_probe_file, work, deadline)
         documents = {}
-        for result in _parallel(_probe_file, work, deadline):
+        for result in results:
             relative, metadata = result[:2]
             files[relative] = metadata
             if capture is not None:
@@ -498,8 +525,11 @@ def search_vault(policy, state_directory, arguments, *, deadline=None, discovery
                 validation_policy = _scope_policy(policy, subtree, deadline)
                 expected = {path: value for path, value in recorded.items()
                             if any(_under(path.split("/"), scope) for scope in validation_policy.allowed)}
+            # Share only exact component syntax within this search. Never reuse
+            # access decisions, directory entries or file metadata.
+            valid_names = set()
             try:
-                files, coverage = _inventory(validation_policy, deadline)
+                files, coverage = _inventory(validation_policy, deadline, search_names=valid_names)
             except VaultAccessError as error:
                 if error.code == "source_changed":
                     raise VaultAccessError("index_stale") from None
@@ -562,7 +592,7 @@ def search_vault(policy, state_directory, arguments, *, deadline=None, discovery
             final_policy = _scope_policy(policy, subtree, deadline) if subtree is not None else policy
             if final_policy.allowed != validation_policy.allowed:
                 raise VaultAccessError("index_stale")
-            final, final_coverage = _inventory(final_policy, deadline)
+            final, final_coverage = _inventory(final_policy, deadline, search_names=valid_names)
             if final != files or final_coverage != coverage:
                 raise VaultAccessError("index_stale")
             if subtree is not None and _scope_policy(policy, subtree, deadline).allowed != validation_policy.allowed:
