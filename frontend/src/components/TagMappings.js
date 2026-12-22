@@ -41,8 +41,11 @@ export default function TagMappings({ close, control, saving }) {
   }
   const row = data.rows?.find(item => item.key === key);
   const rows = (data.rows || []).filter(item =>
-    (filter === 'all' || item[filter].length) && item.key.includes(query.trim().replace(/^#/, '').toLowerCase()));
+    (filter === 'ambiguous' ? item.suggested.length > 1 : filter === 'all' || item[filter].length) && item.key.includes(query.trim().replace(/^#/, '').toLowerCase()));
   const different = row && selected.join() !== row.approved.join();
+  // Only notes with no independent sector can gain or lose coverage.
+  const exclusive = row?.overlaps.find(([other]) => !other.length)?.[1] ?? 0;
+  const delta = row ? exclusive * (Number(!!selected.length) - Number(!!row.approved.length)) : 0;
   const conflicts = row?.overlaps.reduce((sum, [other, count]) =>
     sum + (selected.length && other.some(tag => !selected.includes(tag)) ? count : 0), 0);
 
@@ -68,12 +71,17 @@ export default function TagMappings({ close, control, saving }) {
     <div role="status">{notice} {messages[data.state]}</div>
     {!['ready', 'loading', 'saving'].includes(data.state) && <button className={control} onClick={reload}>Reload inventory</button>}
     {data.state === 'ready' && <>
-      <p>{data.scanned} notes scanned · {data.tagged} tagged · {data.skipped} skipped · {data.rows.length} mappable tags</p>
+      <p>{data.scanned} notes scanned · {data.tagged} tagged · {data.skipped} skipped · {data.rows.length} mappable tags · {data.rows.filter(item => item.suggested.length > 1).length} with multiple suggestions</p>
+      {Number.isInteger(data.covered) && <p>Library notes with a sector · {data.covered} of {data.scanned}</p>}
       <p className="text-teal-200">Native area tags · {Object.entries(data.native).map(([tag, n]) => label(tag) + ' (' + n + ')').join(', ') || 'None'}</p>
       {row ? <motion.section initial={{ opacity: 0 }} animate={{ opacity: 1 }}
         className="space-y-4 rounded-xl border border-teal-900 bg-slate-900/70 p-4">
         <h3 ref={editor} tabIndex={-1} className="text-lg font-semibold">{row.aliases.join(' · ')}</h3>
         <p>{row.formats.join(' · ')} · {row.count} matching notes</p>
+        {!!row.examples?.length && <details>
+          <summary>Example notes</summary>
+          <ul>{row.examples.map(path => <li key={path}>{path}</li>)}</ul>
+        </details>}
         <p>Suggested sectors · {describe(row.suggested)}</p>
         <fieldset className="flex flex-wrap gap-4">
           <legend className="mb-2">Choose one or more sectors</legend>
@@ -86,6 +94,7 @@ export default function TagMappings({ close, control, saving }) {
         <div aria-live="polite" className="space-y-1 rounded-lg bg-slate-950 p-3">
           <p>Approved · {describe(row.approved)}</p>
           <p>Preview · {describe(selected)}</p>
+          {Number.isInteger(data.covered) && <p>Library coverage · {data.covered} → {data.covered + delta} of {data.scanned} notes</p>}
           {row.overlaps.map(([other, n]) => other.length > 0 &&
             <p key={other.join()}>{n} notes also have {describe(other)} through native tags or other mappings.</p>)}
           {!!conflicts && <p className="text-amber-300">Potential conflicts in {conflicts} notes. Existing sectors will be kept.</p>}
@@ -101,7 +110,8 @@ export default function TagMappings({ close, control, saving }) {
           <input className={field + ' min-w-0 grow'} aria-label="Find tag" placeholder="Find tag" value={query}
             onChange={e => { search(e.target.value); show(40); }} />
           <select className={field} aria-label="Mapping status" value={filter} onChange={e => { filterBy(e.target.value); show(40); }}>
-            <option value="all">All tags</option><option value="suggested">With suggestions</option><option value="approved">Approved</option>
+            <option value="all">All tags</option><option value="suggested">With suggestions</option>
+            <option value="ambiguous">Multiple suggestions</option><option value="approved">Approved</option>
           </select>
         </div>
         {!rows.length && <p>No matching tags.</p>}

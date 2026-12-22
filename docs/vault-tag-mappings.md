@@ -5,6 +5,13 @@ using the local read-only Vault configuration. Find an existing tag or select
 **With suggestions**. Suggestions use the area keyword lists and never activate
 automatically. Review the spelling variants, source formats and note count.
 
+Use **Multiple suggestions** to review ambiguous tags. **Example notes** shows
+up to three eligible Library paths in alphabetical order. Coverage counts each
+successfully scanned Library note with any native or approved sector once.
+Skipped notes are outside the denominator. The preview changes only for notes
+that would gain their first sector or lose their last. The dashboard can also
+include Journal notes, so its total can differ.
+
 1. Select one or more sectors. The preview shows your selection beside the
    currently approved sectors. Conflict counts identify notes that would keep
    additional sectors through native tags or another mapping.
