@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from services.vault_paths import VaultPathError, resolve_relative_path
 
+MAX_PATH_INPUT = 1024
 MAX_FILE_BYTES = 1024 * 1024
 MAX_DATA_BYTES = 16 * 1024  # Leaves room for duplicated/escaped MCP representations.
 DEFAULT_ROOTS = ("Journal", "Operations", "Codex", "Documentation")
@@ -28,7 +29,7 @@ class VaultAccessError(Exception):
 
 
 def _parts(value):
-    if not isinstance(value, str) or not 1 <= len(value) <= 1024:
+    if not isinstance(value, str) or not 1 <= len(value) <= MAX_PATH_INPUT:
         raise VaultAccessError("not_found")
     normalized = unquote(value).replace("\\", "/")
     parts = normalized.split("/")
@@ -154,6 +155,27 @@ class VaultPolicy:
         """Common policy for files and directory pruning; no filesystem effects."""
         return (not _private(parts) and any(_under(parts, base) for base in self.allowed)
                 and not any(_under(parts, base) for base in self.denied))
+
+    def child_filter(self, parent):
+        """Compile immediate child rules for one already parsed directory."""
+        if not self.allows(parent):
+            raise VaultAccessError("not_found")
+        # Descendants inherit the parent's grant. Only a deny exactly one
+        # component deeper can newly exclude an immediate child.
+        denied = {base[-1].casefold() for base in self.denied
+                  if len(base) == len(parent) + 1 and _under(base, parent)}
+        remaining = MAX_PATH_INPUT - len(_path_input("/".join(parent))) - 1
+
+        def accepts(name):
+            raw = _path_input(name)
+            if len(raw) > remaining or name.casefold() in denied:
+                return False
+            try:
+                return _parts(raw) == (name,) and not _private((name,))
+            except VaultAccessError:
+                return False
+
+        return accepts
 
     def coverage(self):
         missing = []

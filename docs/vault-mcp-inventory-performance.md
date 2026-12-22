@@ -123,3 +123,33 @@ $env:NAVIS_MCP_STATE_DIR = Join-Path $env:LOCALAPPDATA 'Navis-Protocol\vault-mcp
 The client must use this same root/policy/state configuration. Reconnect the
 existing desktop MCP connection to load changed code/environment. The measured
 pilot used a fresh actual Codex connection, without operating desktop UI.
+
+## Profiling unfiltered search
+
+From the backend directory, run the following command with the configured
+local Python runtime and a current read-only index.
+
+```powershell
+python scripts/profile_vault_search.py
+```
+
+The standalone probe runs the assessment query twice. It emits timings only
+after both full results agree and the configuration remains unchanged. Run in
+fresh processes to measure first use separately from immediate repeats.
+A fresh process does not guarantee cold operating system or Drive caches.
+Keep measurements private.
+
+- Inventory totals include traversal and waiting for file probes. The walk
+  measurement excludes worker wait time and includes directory revalidation.
+- Generation covers opening and checking the indexed manifest. Lookup covers
+  the SQLite query and fetch. Hit validation covers matching source reads.
+- Excerpts measure snippet construction. Other includes response size checks
+  and remaining orchestration. Final JSON serialization is timed separately
+  outside the search total.
+
+During each walk, directory policy is evaluated before enumerating children.
+A child inherits the allowed prefix. Only a deny ending at that child can
+newly exclude it. The filter checks that deny, private names, component syntax
+and the escaped full-path length. Descending into a directory validates its
+full path again. No directory decisions survive an inventory pass. Both
+inventories still open every eligible file and verify identity and readability.
