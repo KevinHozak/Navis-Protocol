@@ -101,8 +101,13 @@ def score(cases, rows):
     return report
 
 
-def run(cases, config):
+def run(cases, config, *, context=False):
     validate(cases)
+    if context:
+        from services.vault_context import get_vault_context
+        search = get_vault_context
+    else:
+        search = index.search_vault
     env = settings(config)
     policy = VaultPolicy.from_env(env)
     state = env["NAVIS_MCP_STATE_DIR"]
@@ -127,8 +132,7 @@ def run(cases, config):
         for case in cases:
             require(settings(config) == env)
             start = time.monotonic()
-            response = index.search_vault(policy, state, {"query": case["query"], "limit": 5},
-                                          deadline=start + budget)
+            response = search(policy, state, {"query": case["query"], "limit": 5}, deadline=start + budget)
             elapsed = (time.monotonic() - start) * 1000
             require(settings(config) == env and response["coverage"]["generation"] == generation)
             yield response, elapsed
@@ -144,7 +148,9 @@ def main():
     try:
         raw = sys.stdin.buffer.read(MAX_INPUT + 1)
         require(len(raw) <= MAX_INPUT)
-        result = run(json.loads(raw.decode("utf-8-sig")), Path.home() / ".codex/config.toml")
+        require(sys.argv[1:] in ([], ["--context"]))
+        result = run(json.loads(raw.decode("utf-8-sig")), Path.home() / ".codex/config.toml",
+                     context=bool(sys.argv[1:]))
         print(json.dumps(result, sort_keys=True))
     except Exception:
         sys.exit("No report. Check private plan, access, source evidence and index freshness.")

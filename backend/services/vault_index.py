@@ -494,7 +494,7 @@ def open_generation(policy, state_directory, deadline):
         raise VaultAccessError("index_unavailable") from None
 
 
-def search_vault(policy, state_directory, arguments, *, deadline=None, discovery=None):
+def search_vault(policy, state_directory, arguments, *, deadline=None, discovery=None, context=None):
     # discovery is an internal strategy, never a caller-controlled MCP argument.
     deadline = time.monotonic() + 10 if deadline is None else deadline
     _check(deadline)
@@ -547,7 +547,8 @@ def search_vault(policy, state_directory, arguments, *, deadline=None, discovery
             # Literal path-prefix comparisons avoid SQL LIKE wildcard semantics.
             marker, close_marker = "\ue000" + uuid.uuid4().hex, "\ue001" + uuid.uuid4().hex
             db.create_function("within_root", 1, lambda relative: int(
-                discovery.includes(relative) if discovery else not subtree or _under(relative.split("/"), subtree)
+                discovery.includes(relative) if discovery else
+                (not subtree or _under(relative.split("/"), subtree)) and (not context or context.includes(relative))
             ))
             matches = db.execute(
                 "SELECT path, content, highlight(notes, 1, ?, ?) FROM notes WHERE notes MATCH ? "
@@ -557,7 +558,18 @@ def search_vault(policy, state_directory, arguments, *, deadline=None, discovery
             ).fetchall()
             data = []
             truncated = len(matches) > limit
-            for relative, indexed_text, highlighted in matches[:limit]:
+            batch = matches[:limit]
+            direct = len(batch)
+            if context and context.expansion and direct < context.limit:
+                extra = db.execute(
+                    "SELECT path, content, highlight(notes, 1, ?, ?) FROM notes WHERE notes MATCH ? "
+                    "AND within_root(path) ORDER BY rank, path LIMIT 21",
+                    (marker, close_marker, context.expansion),
+                ).fetchall()
+                seen = {row[0] for row in batch}
+                batch.extend(row for row in extra[:20] if row[0] not in seen)
+                index_coverage["related_candidate_limit_reached"] = len(extra) > 20
+            for position, (relative, indexed_text, highlighted) in enumerate(batch):
                 _check(deadline)
                 if relative not in files:
                     raise VaultAccessError("index_unavailable")
@@ -574,6 +586,9 @@ def search_vault(policy, state_directory, arguments, *, deadline=None, discovery
                 offset = highlighted.find(marker)
                 if offset < 0 or marker in text or close_marker in text or not text.startswith(highlighted[:offset]):
                     raise VaultAccessError("index_unavailable")
+                if context:
+                    context.consider(relative, text, digest, info, offset, position < direct, deadline)
+                    continue
                 if discovery:
                     discovery.consider(relative, text, digest, deadline, files)
                     continue
@@ -597,6 +612,10 @@ def search_vault(policy, state_directory, arguments, *, deadline=None, discovery
                 raise VaultAccessError("index_stale")
             if subtree is not None and _scope_policy(policy, subtree, deadline).allowed != validation_policy.allowed:
                 raise VaultAccessError("index_stale")
+            if context:
+                result = context.result(index_coverage, truncated)
+                _check(deadline)
+                return result
             if discovery:
                 _check(deadline)
                 if semantic_hits and configuration(policy, state, FEATURE_VERSION) == semantic_hits[0]:
