@@ -228,6 +228,7 @@ def test_review_and_remove(vault):
     assert inventory == request(vault, "mapping-list")
     assert "neverexpose" not in str(inventory).lower()
     row = next(r for r in inventory["rows"] if r["key"] == "manual")
+    assert row["examples"] == sorted([SOURCE, EXAMPLE])
     assert row["aliases"] == ["Manual", "manual"]
     assert row["count"] == 2 and row["approved"] == []
     assert dict(row["overlaps"]) == {("#area/home",): 1, ("#area/self",): 1}
@@ -257,6 +258,50 @@ def test_review_and_remove(vault):
     assert request(vault, "open", sector="FRONT")["state"] == "unavailable"
     assert request(vault, "open", sector="DOMESTIC")["state"] == "opened"
     assert "#area/finance" in [s["tag"] for s in request(vault)["suggestions"]]
+    assert snapshot(vault) == before
+
+
+def test_mapping_samples_and_skips(vault):
+    for n in range(5):
+        (vault / f"Library/{n}.md").write_text("#garden-budget #garden-budget")
+    (vault / "Library/Broken.md").write_text("#garden-budget <!--")
+    (vault / DENIED).write_text("#garden-budget")
+    before = snapshot(vault)
+    inventory = request(vault, "mapping-list")
+    row = next(r for r in inventory["rows"] if r["key"] == "garden-budget")
+    assert row["examples"] == [f"Library/{n}.md" for n in range(3)]
+    assert row["count"] == 5 and row["approved"] == []
+    assert row["suggested"] == ["#area/finance", "#area/home"]
+    assert inventory["skipped"] == 1 and inventory["covered"] == 3
+    assert "Canary" not in str(inventory)
+    assert snapshot(vault) == before
+    assert not list((vault.parent / "state").glob("area-mappings-*"))
+
+
+def test_unique_mapping_coverage(vault):
+    from services.knowledge_map import knowledge_map
+    from services.wikilinks import CONFIG
+    from services.vault_settings import settings
+    (vault / EXAMPLE).write_text("#alpha #beta")
+    env = settings(Path.home() / CONFIG)
+    rebuild_index(VaultPolicy.from_env(env), env["NAVIS_MCP_STATE_DIR"])
+    before = snapshot(vault)
+    inventory = request(vault, "mapping-list")
+    baseline = inventory["covered"]
+    for key, enabled, gain in [("alpha", True, 1), ("beta", True, 1),
+                               ("alpha", False, 1), ("beta", False, 0)]:
+        selected = ["#area/finance"] if enabled else []
+        assert request(vault, "mapping-save", key=key, selected=selected,
+                       revision=inventory["revision"])["state"] == "saved"
+        inventory = request(vault, "mapping-list")
+        assert inventory["covered"] == baseline + gain
+        assert (EXAMPLE in request(vault, "rail", sector="GAUNTLET")["paths"]) == bool(gain)
+        graph = knowledge_map(vault, {"action": "map"})
+        node = next(n for n in graph["nodes"] if n["path"] == EXAMPLE)
+        assert ("#area/finance" in node["tags"]) == bool(gain)
+        health = knowledge_map(vault, {"action": "health"})
+        position = next(i for i, n in enumerate(health["nodes"]) if n["path"] == EXAMPLE)
+        assert (position not in health["untagged"]) == bool(gain)
     assert snapshot(vault) == before
 
 

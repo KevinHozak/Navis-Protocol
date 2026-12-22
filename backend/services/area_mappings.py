@@ -75,7 +75,8 @@ def review(policy, env, rules, body, deadline, *, target=None):
     counts, native_counts = Counter(), Counter()
     aliases, formats, overlaps = defaultdict(set), defaultdict(set), defaultdict(Counter)
     paths, origins = [], {}
-    skipped = tagged = 0
+    samples = defaultdict(list)
+    skipped = tagged = covered = 0
     for path in sorted(docs):
         index._check(deadline)
         if not eligible(path):
@@ -96,6 +97,7 @@ def review(policy, env, rules, body, deadline, *, target=None):
                 origins[path] = ("Native + mapped" if target in native and target in via else
                                  "Native" if target in native else "Mapped")
             continue
+        covered += bool(native or mapped(keys, rules))
         native_counts.update(native)
         tagged += bool(keys)
         active = keys.keys() & rules.keys()
@@ -103,6 +105,8 @@ def review(policy, env, rules, body, deadline, *, target=None):
             if "#" + key in PROFILES:
                 continue
             counts[key] += 1
+            if len(samples[key]) < 3:
+                samples[key].append(path)
             aliases[key].update(name for name, _ in variants)
             formats[key].update(kind for _, kind in variants)
             others = native | mapped(active - {key}, rules)
@@ -143,8 +147,8 @@ def review(policy, env, rules, body, deadline, *, target=None):
     for key, count in counts.most_common():
         index._check(deadline)
         rows.append({"key": key, "aliases": sorted(aliases[key]), "formats": sorted(formats[key]),
-                     "count": count, "suggested": suggest(key), "approved": rules.get(key, []),
+                     "count": count, "examples": samples[key], "suggested": suggest(key), "approved": rules.get(key, []),
                      "overlaps": list(overlaps[key].items())})
     return {"state": "ready", "revision": token, "rows": rows, "native": dict(native_counts),
-            "scanned": len(docs) - skipped, "skipped": skipped, "tagged": tagged,
+            "covered": covered, "scanned": len(docs) - skipped, "skipped": skipped, "tagged": tagged,
             "areas": sorted(PROFILES)}
