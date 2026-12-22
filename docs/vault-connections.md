@@ -18,3 +18,38 @@ Each isolated note nominates up to two candidates per evidence type. Body matche
 Vault health uses the same graph before interactive filters. Notes with incomplete analysis appear under incomplete scans and are excluded from the dashboard isolation count. Filtering the map may hide neighbors. A connection indicates shared vocabulary. Check the sources to judge relevance, especially for repeated series titles.
 
 Compare dashboard isolation, edge counts and service timings with the [assessment command](vault-assessment.md) on a stable index. No index migration, model or extra access is required.
+
+## Reviewing suggestions
+
+Select a suggestion to compare its shared terms and open either source.
+**Dismiss suggestion** hides the pair from this map profile. Choose
+**Dismissed** and **Restore connection** to show it again. Both endpoints
+must match the current filters. Reset the view to see all available pairs.
+Saved links cannot be dismissed. Dismissals affect the visible edges and
+counts only. Topic labels and Vault health still describe the underlying graph.
+
+The browser or desktop profile stores SHA-256 identifiers derived from the
+Vault root and both relative paths. These are preferences, not encryption.
+Renaming a note creates a different pair. A new suggestion for the same paths
+stays hidden even after reindexing. Clearing site data removes preferences.
+If storage fails, the map reports that changes last only while open.
+
+## Relevance checks
+
+After nomination, both passes require at least two terms outside a routine
+and metadata vocabulary among the five displayed terms. Library series numbers
+and shared title prefixes with unrelated subtitles can disqualify a pair.
+A shared run of three terms occurring in at least three Library feature rows
+is potential boilerplate. If it accounts for at least two displayed terms,
+two other specific terms must remain. Feature order reflects term frequency,
+not necessarily adjacent words in the source. Journal pairs with matching
+first twelve ranked terms but differing remaining rows are treated as likely
+repeated checklists. These heuristics can miss legitimate series or repeated
+subjects. They do not replace rejected candidates or affect saved links.
+
+Run `python backend/scripts/benchmark_connections.py` for the disposable
+smoke comparison. For private review, sample inferred pairs by evidence
+type and collection, review both endpoints, and label useful, recurring,
+series or uncertain before computing the new scores. Keep uncertain pairs
+separate. Compare retained useful pairs, false positives and isolated nodes
+on the same generation. Keep all private judgments and counts outside Git.

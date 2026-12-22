@@ -9,7 +9,23 @@ export function connectionLabel(edge) {
   return edge.basis === 'title' ? 'Shared title terms · ' + topics : topics;
 }
 
-export function layout(data, filters) {
+export function explanation(edge) {
+  const source = edge.basis === 'title' ? 'Library titles' : 'note bodies';
+  const collections = new Set([edge.a, edge.b].map(n => n.path.split('/')[0].toLowerCase()));
+  const lead = collections.size > 1 ? 'Journal and Library' : 'These notes';
+  return lead + ' share terms in their ' + source + '.';
+}
+
+export const dismissalKey = 'navis.map.dismissed.v1';
+export function readDismissals(storage) {
+  const ids = JSON.parse(storage.getItem(dismissalKey) ?? '[]');
+  if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id))) {
+    throw new Error('Invalid map preferences');
+  }
+  return new Set(ids);
+}
+
+export function layout(data, filters, dismissed = new Set()) {
   const nodes = [], lookup = new Map();
   const query = filters.query.toLowerCase().trim();
   data.nodes.forEach((note, id) => {
@@ -21,11 +37,15 @@ export function layout(data, filters) {
     nodes.push(node);
     lookup.set(id, node);
   });
-  const edges = [];
+  const edges = [], hidden = [];
   for (const edge of data.edges) {
     const a = lookup.get(edge.a), b = lookup.get(edge.b);
     if (!a || !b) continue;
     const connection = { ...edge, a, b };
+    if (!edge.linkedFrom.length && edge.dismissalId && dismissed.has(edge.dismissalId)) {
+      hidden.push({ ...connection, dismissed: true });
+      continue;
+    }
     a.edges.push(connection);
     b.edges.push(connection);
     edges.push(connection);
@@ -62,7 +82,7 @@ export function layout(data, filters) {
       node.label = cell.label;
     });
   });
-  return { cells, nodes, edges, width: cols * 370, height: rows * 280 };
+  return { cells, nodes, edges, hidden, width: cols * 370, height: rows * 280 };
 }
 
 export function hit(map, x, y, scale) {
