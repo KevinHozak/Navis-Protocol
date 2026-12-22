@@ -8,7 +8,7 @@ import HistoricalReview from './HistoricalReview';
 import VaultHealth from './VaultHealth';
 import { Activity, TrendingUp, History, Network, RefreshCw, X } from 'lucide-react';
 import { API_BASE, apiFetch, isTauriRuntime } from '../lib/desktopApi';
-import { initial, layout, title } from '../lib/knowledgeMap.mjs';
+import { connectionLabel, initial, layout, title } from '../lib/knowledgeMap.mjs';
 import TopicCanvas from './TopicCanvas';
 
 const control = 'inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 hover:border-teal-400 focus-visible:outline-teal-300';
@@ -102,7 +102,7 @@ function Results({ heading, map, selected, select, open }) {
       onClick={event => inspect(item, event)}
       className="block w-full border-b border-slate-800 p-3 text-left hover:bg-slate-800 focus-visible:outline-teal-300">
       <span className="block break-words text-slate-100">{node ? title(item) : title(item.a) + ' ↔ ' + title(item.b)}</span>
-      <span className="block break-all text-xs text-slate-400">{node ? item.label + ' · ' + item.path : item.linkedFrom.length ? 'Wikilink' : item.topics.join(' · ')}</span>
+      <span className="block break-all text-xs text-slate-400">{node ? item.label + ' · ' + item.path : connectionLabel(item)}</span>
     </button>;
   }
   const sources = selected?.path ? [selected] : selected ? [selected.a, selected.b] : [];
@@ -111,7 +111,7 @@ function Results({ heading, map, selected, select, open }) {
     {selected && <section className="space-y-3 p-3">
       <button className={control} onClick={() => { select(null); previous.current?.focus(); }}>Back to list</button>
       {selected.path ? <p>{selected.label} · {selected.edges.length} visible connections</p> : <>
-        {selected.linkedFrom.length ? <p className="text-amber-300">Saved wikilink from {sources.filter(n => selected.linkedFrom.includes(n.id)).map(title).join(' and ')}</p> : <p className="text-sky-300">Inferred from shared terms</p>}
+        {selected.linkedFrom.length ? <p className="text-amber-300">Saved wikilink from {sources.filter(n => selected.linkedFrom.includes(n.id)).map(title).join(' and ')}</p> : <p className="text-sky-300">{selected.basis === 'title' ? 'Inferred from shared title terms' : 'Inferred from shared terms'}</p>}
         {!!selected.topics.length && <p>{selected.topics.join(' · ')}</p>}
       </>}
       {sources.map(node => <div key={node.id} className="space-y-1 break-all">

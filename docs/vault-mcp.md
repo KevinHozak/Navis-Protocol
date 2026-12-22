@@ -1,5 +1,6 @@
 # Standalone Vault MCP server
 
+For inferred connections and isolation counts, see [Knowledge map connections](vault-connections.md).
 For synthetic and opt-in live benchmarks, see [Compare Vault knowledge features](vault-assessment.md).
 For reviewed links, filename escaping and link health, see [Vault wikilinks](vault-wikilinks.md).
 For historical dates, coverage and provenance, see [Date choices in Topic trends](vault-trend-dates.md).
