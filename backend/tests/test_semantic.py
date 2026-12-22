@@ -121,3 +121,49 @@ def test_local_model(pilot):
     (assets / "model.onnx").write_bytes(b"untrusted")
     assert discovery.discover(root, QUESTION)["state"] == "empty"
     assert discovery.discover(root, QUERY)["state"] == "ready"
+
+
+def test_private_evaluation_selection(tmp_path):
+    from scripts.benchmark_semantic import validate_selection
+    from services.vault_access import VaultAccessError
+
+    root = tmp_path / "vault"
+    (root / "Library").mkdir(parents=True)
+    (root / TARGET).write_text("Transport notes")
+    policy = VaultPolicy.from_env({"NAVIS_ROOT": str(root), "NAVIS_MCP_TIMEZONE": "UTC",
+                                   "NAVIS_MCP_ALLOWED_ROOTS": '["Library"]',
+                                   "NAVIS_MCP_DENIED_PATHS": '["Library/hidden"]'})
+    cases = [{"kind": "paraphrase", "query": "repair automobile", "expected": TARGET},
+             {"kind": "name", "query": "Cobalt Finch", "expected": TARGET},
+             {"kind": "unrelated", "query": "baking bread", "expected": None}]
+    plan = {"enabled": True, "notes": [TARGET], "cases": cases}
+    assert validate_selection(policy, plan) == [(c["kind"], c["query"], c["expected"]) for c in cases]
+    for change in ({"enabled": False}, {"notes": ["Library"]}, {"notes": [TARGET] * 17},
+                   {"notes": [TARGET, TARGET]}, {"notes": ["Library/hidden/secret.md"]},
+                   {"cases": cases * 11}, {"cases": cases + [cases[0]]},
+                   {"cases": cases[:2] + [dict(cases[2], expected=TARGET)]},
+                   {"cases": [dict(cases[0], expected="Library/other.md")] + cases[1:]}):
+        with pytest.raises((ValueError, VaultAccessError)):
+            validate_selection(policy, {**plan, **change})
+    assert not (root / "semantic.json").exists()
+
+
+@pytest.mark.skipif(not os.environ.get("NAVIS_TEST_MODEL"), reason="Optional local MiniLM assets")
+def test_isolated_real_encoder_evaluation(pilot, monkeypatch):
+    from scripts.benchmark_semantic import evaluate
+
+    root, state, config = pilot
+    plan = {"enabled": True, "notes": [TARGET], "cases": [
+        {"kind": "paraphrase", "query": QUESTION["passage"], "expected": TARGET},
+        {"kind": "name", "query": "automobile run", "expected": TARGET},
+        {"kind": "unrelated", "query": "volcanic ash deposits", "expected": None}]}
+    before = {p: p.read_bytes() for base in (root, state) for p in base.rglob("*") if p.is_file()}
+    report = evaluate(plan, Path(os.environ["NAVIS_TEST_MODEL"]), config)
+    assert report["eligible"] == 1 and report["revoked"]
+    assert report["lexical"]["paraphrase"] == 0 and report["hybrid"]["paraphrase"] == 1
+    assert report["hybrid"]["semantic_hits"] > 0
+    assert TARGET not in str(report) and QUESTION["passage"] not in str(report)
+    assert {p: p.read_bytes() for base in (root, state) for p in base.rglob("*") if p.is_file()} == before
+    monkeypatch.setattr(semantic, "rank", lambda *args: [])
+    with pytest.raises(ValueError, match="Positive control"):
+        evaluate(plan, Path(os.environ["NAVIS_TEST_MODEL"]), config)
