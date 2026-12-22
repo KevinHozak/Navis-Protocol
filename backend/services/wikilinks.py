@@ -81,6 +81,38 @@ class Note:
         return raw
 
 
+def assess_match(policy, source, catalog, line, match, row, lookup):
+    """Shared candidate checks. A health assessment never authorizes a write."""
+    raw, status = match[1], row["kind"]
+    if (raw != raw.strip() or "[[" in match[0][2:] or line[max(0, match.start() - 1):match.start()] == "["
+            or line[match.end():].startswith("]")):
+        return
+    if status != "unresolved" or (match.start() and line[match.start() - 1] in "!\\"):
+        return
+    name, separator, anchor = raw.partition("#")
+    old = unquote(name)
+    if not old.lower().endswith(".md"):
+        old += ".md"
+    if not kind(old) or not policy.allows(_parts(_path_input(old))):
+        return
+    candidates = catalog.titles.get(Path(old).stem.casefold(), ())
+    if len(candidates) > 1:
+        row["kind"] = "ambiguous"
+        return
+    if not candidates or candidates[0] == source.path or not kind(candidates[0]):
+        return
+    target = candidates[0]
+    replacement = destination(target) + separator + anchor
+    if catalog.resolve(source.path, replacement) != ("resolved", target):
+        return
+    note = lookup(policy, target)
+    if separator and (not anchor or anchor_line(note.text, replacement) is None):
+        return
+    after = "[[" + replacement + match[0][match.end(1) - match.start():]
+    row.update(target=target, after=after, source_digest=source.digest, target_digest=note.digest,
+               context=line[max(0, match.start() - 60):match.end() + 60])
+
+
 def repair_previews(policy, source, catalog, *, line_number=None, deadline=None):
     """Preview moved absolute links against a catalog of currently visible notes."""
     if not catalog.unique(source.path):
@@ -104,33 +136,7 @@ def repair_previews(policy, source, catalog, *, line_number=None, deadline=None)
                 continue
             row = {"source": source.path, "line": number, "column": match.start() + 1, "kind": status, "before": match[0]}
             rows.append(row)
-            if (raw != raw.strip() or "[[" in match[0][2:] or line[max(0, match.start() - 1):match.start()] == "["
-                    or line[match.end():].startswith("]")):
-                continue
-            if status != "unresolved" or (match.start() and line[match.start() - 1] in "!\\"):
-                continue
-            name, separator, anchor = raw.partition("#")
-            old = unquote(name)
-            if not old.lower().endswith(".md"):
-                old += ".md"
-            if not kind(old) or not policy.allows(_parts(_path_input(old))):
-                continue
-            candidates = catalog.titles.get(Path(old).stem.casefold(), ())
-            if len(candidates) > 1:
-                row["kind"] = "ambiguous"
-                continue
-            if not candidates or candidates[0] == source.path or not kind(candidates[0]):
-                continue
-            target = candidates[0]
-            replacement = destination(target) + separator + anchor
-            if catalog.resolve(source.path, replacement) != ("resolved", target):
-                continue
-            note = read(policy, target)
-            if separator and (not anchor or anchor_line(note.text, replacement) is None):
-                continue
-            after = "[[" + replacement + match[0][match.end(1) - match.start():]
-            row.update(target=target, after=after, source_digest=source.digest, target_digest=note.digest,
-                       context=line[max(0, match.start() - 60):match.end() + 60])
+            assess_match(policy, source, catalog, line, match, row, read)
     return rows
 
 
@@ -245,7 +251,11 @@ def repair(policy, env, body, deadline):
     verify(scoped, env, checked)
     if body["action"] == "repair-preview":
         return {"state": "ready", "rows": rows}
-    selected = next((r for r in rows if "after" in r and r == body.get("accepted")), None)
+    accepted = body["accepted"]
+    positions = (accepted.get("column"), accepted.get("line"))
+    if any(isinstance(value, bool) or not isinstance(value, int) for value in positions):
+        return {"state": "changed"}
+    selected = next((r for r in rows if "after" in r and r == accepted), None)
     if selected is None:
         return {"state": "changed"}
     lines = note.text.splitlines(keepends=True)
