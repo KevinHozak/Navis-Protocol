@@ -86,3 +86,53 @@ leave ordinary keyword retrieval available. Live source validation failures
 still block stale results. If fixing assets or packages without changing notes
 or configuration, explicitly rebuild the index. A refresh that detects no
 changes can otherwise keep the previous fallback generation.
+
+## Private comparison
+
+Keep semantic discovery disabled by default. Check passage coverage before
+interpreting the scores. A note with no eligible passage cannot gain a semantic
+match. Require a repeatable gain on independently judged queries, preserved
+exact-name results, acceptable false positives and an acceptable resource cost
+before expanding the selection.
+
+Run from the backend directory with the optional requirements, tzdata and
+psutil. Use a local, private, non-synced temporary directory outside the Vault
+and repository. Keep the plan and report private. No personal data belongs
+in the repository or command arguments.
+
+```powershell
+Get-Content -LiteralPath $privatePlan -Raw -Encoding utf8 | python scripts/benchmark_semantic.py $modelDirectory --private-stdin
+```
+
+Use a UTF-8 JSON plan of at most 64 KiB with explicit opt-in. Include 1 to 16
+individual permitted Markdown paths and 3 to 32 distinct queries of at most
+512 characters each. Fix one intended first result for each positive query
+before running. Use null for unrelated queries. Include all three categories.
+This synthetic example demonstrates the format.
+
+```json
+{
+  "enabled": true,
+  "notes": ["Library/Transport.md", "Library/Project.md"],
+  "cases": [
+    {"kind": "paraphrase", "query": "My car will not start", "expected": "Library/Transport.md"},
+    {"kind": "name", "query": "Cobalt Finch", "expected": "Library/Project.md"},
+    {"kind": "unrelated", "query": "Volcanic ash deposits", "expected": null}
+  ]
+}
+```
+
+The plan is separate from semantic.json. The runner reads the configured
+access policy and copies only the selected text under numbered filenames
+into a temporary directory. It checks source digests and configuration,
+builds isolated lexical and hybrid indexes, tests a known passage, revokes
+semantic access, verifies the original rankings and rebuilds without vectors.
+Normal completion and handled failures remove temporary files. An interrupted
+process may leave sensitive temporary files. No live index refresh is needed.
+
+The aggregate report counts intended first results, queries with unwanted
+hits and returned hits outside the judgments. Timings cover the isolated
+subset, including freshness checks. RSS deltas are bytes and the process peak
+is cumulative across stages. Results do not establish whole-Vault latency.
+Set NAVIS_TEST_MODEL to the pinned model directory to include real inference
+and revocation checks in the semantic tests.
