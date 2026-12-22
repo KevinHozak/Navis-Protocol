@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { connectionLabel, layout, initial, hit, title } from '../src/lib/knowledgeMap.mjs';
+import { connectionLabel, explanation, readDismissals, layout, initial, hit, title } from '../src/lib/knowledgeMap.mjs';
 
 const data = {
   nodes: ['Journal/day.md', 'Library/Guide.md', 'Library/Clay.md'].map((path, i) => ({
@@ -27,3 +27,18 @@ const inferred = layout({ ...data, edges: [{ ...data.edges[0], basis: 'title',
 assert.equal(connectionLabel(inferred), 'Shared title terms · orchard · irrigation · pumps');
 assert.equal(connectionLabel(map.edges[0]), 'sleep');
 assert.equal(connectionLabel({ ...inferred, linkedFrom: [0] }), 'Wikilink');
+
+const dismissalId = 'a'.repeat(64);
+const suggested = { ...data, edges: [{ ...data.edges[0], dismissalId }] };
+const preferences = readDismissals({ getItem: () => JSON.stringify([dismissalId]) });
+const dismissed = layout(suggested, initial, preferences);
+assert.equal(dismissed.edges.length, 0);
+assert.equal(dismissed.nodes[0].edges.length, 0);
+assert.equal(dismissed.hidden[0].dismissed, true);
+assert.equal(layout(suggested, { ...initial, query: 'Journal' }, preferences).hidden.length, 0);
+assert.equal(layout({ ...data, edges: [{ ...suggested.edges[0], linkedFrom: [1] }] }, initial, preferences).edges.length, 1);
+assert.match(explanation(dismissed.hidden[0]), /Journal and Library.*note bodies/);
+assert.match(explanation(inferred), /Library titles/);
+preferences.clear();
+assert.equal(layout(suggested, initial, preferences).edges.length, 1);
+assert.throws(() => readDismissals({ getItem: () => '["invalid"]' }));

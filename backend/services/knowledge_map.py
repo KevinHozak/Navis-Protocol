@@ -3,7 +3,9 @@ from collections import Counter, defaultdict
 from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
+import hashlib
 import json
+import re
 import sqlite3
 import time
 from zoneinfo import ZoneInfo
@@ -101,6 +103,61 @@ def health_report(nodes, edges, digests, problems):
 GENERIC = COMMON | set("pdf doc docx epub html txt file files document download imported export copy "
                        "version edition revised final draft part volume chapter pages untitled unknown "
                        "author title summary notes tasks day week month year time".split())
+
+
+# These words can support a topic but are weak evidence on their own.
+ROUTINE = GENERIC | set("""
+morning afternoon checklist agenda schedule regular weekly monthly yearly weekday weekend
+monday tuesday wednesday thursday friday saturday sunday january february march april may june
+july august september october november december earlier later woke name idea much most
+something anything nothing any few another else still quite mainly instead lot bad good cool
+doesn didn true false pretty small busy looks saying questions ask words things
+publisher published archived clipping copyright newsletter subscribe subscribers podcast episode
+series bulletin dispatch issue updates bestseller yyyy
+""".split())
+
+
+def repeated_phrases(nodes, terms):
+    """Collect recurring three-term runs in bounded Library feature rows."""
+    counts = Counter()
+    for node, row in zip(nodes, terms):
+        if node["path"].casefold().startswith("library/"):
+            counts.update(set(zip(row, row[1:], row[2:])))
+    return {phrase for phrase, count in counts.items() if count >= 3}
+
+
+def relevant(edge, nodes, terms, repeated):
+    if edge["linkedFrom"]:
+        return True
+    topics = set(edge["topics"])
+    if len(topics - ROUTINE) < 2:
+        return False
+    a, b = edge["a"], edge["b"]
+    if all(nodes[i]["path"].casefold().startswith("library/") for i in (a, b)):
+        names = [Path(nodes[i]["path"]).stem.casefold() for i in (a, b)]
+        serials = [re.fullmatch(r"(.+?)\s+(?:#|issue\s+|episode\s+|part\s+)(\d+)", n) for n in names]
+        if all(serials) and serials[0][1] == serials[1][1] and serials[0][2] != serials[1][2]:
+            return False
+    if edge.get("basis") != "title":
+        if all(nodes[i]["path"].casefold().startswith("journal/") for i in (a, b)):
+            # Identical opening checklists can dominate otherwise unrelated days.
+            if len(terms[a]) >= 12 and terms[a][:12] == terms[b][:12] and terms[a] != terms[b]:
+                return False
+        elif all(nodes[i]["path"].casefold().startswith("library/") for i in (a, b)):
+            def boilerplate(row):
+                return {p for p in zip(row, row[1:], row[2:]) if p in repeated}
+            common = boilerplate(terms[a]) & boilerplate(terms[b])
+            if common:
+                words = {word for phrase in common for word in phrase}
+                if len(topics & words) >= 2 and len(topics - words - ROUTINE) < 2:
+                    return False
+    if edge.get("basis") == "title":
+        # A repeated series prefix with different subtitles is weak evidence.
+        parts = [re.split(r"\s+[-:|]\s+|:\s+", Path(nodes[edge[k]]["path"]).stem.casefold(), maxsplit=1)
+                 for k in ("a", "b")]
+        if all(len(p) == 2 for p in parts) and parts[0][0] == parts[1][0]:
+            return bool((set(concepts(parts[0][1])) & set(concepts(parts[1][1]))) - ROUTINE)
+    return True
 
 
 def additional_edges(nodes, terms, postings, pairs, deadline):
@@ -235,6 +292,10 @@ def graph(nodes, terms, targets, deadline, *, health_digests=None):
         shared = sorted(salient[a] & salient[b], key=lambda w: (len(postings[w]), w))
         edges.append({"a": a, "b": b, "topics": shared[:5], "linkedFrom": directions})
     extra = additional_edges(nodes, terms, postings, pairs, deadline)
+    # Filter after nomination so removing weak matches never promotes new ones.
+    repeated = repeated_phrases(nodes, terms)
+    edges = [e for e in edges if relevant(e, nodes, terms, repeated)]
+    extra = [e for e in extra if relevant(e, nodes, terms, repeated)]
     if health_digests is not None:
         return {**health_report(nodes, edges + extra, health_digests, problems), "linkKinds": dict(classification)}
     edges.sort(key=lambda e: (-len(e["topics"]), e["a"], e["b"]))
@@ -335,6 +396,12 @@ def knowledge_map(root, body):
             data = trend_report(nodes, terms, tz)
         else:
             data = graph(nodes, terms, targets, deadline, health_digests=digests if action == "health" else None)
+        if action == "map":
+            for edge in data["edges"]:
+                if not edge["linkedFrom"]:
+                    pair = sorted(nodes[edge[k]]["path"] for k in ("a", "b"))
+                    key = json.dumps([str(policy.root), *pair])
+                    edge["dismissalId"] = hashlib.sha256(key.encode()).hexdigest()
         if index._inventory(scoped, deadline) != (files, coverage) or settings(Path.home() / CONFIG) != env:
             return {"state": "stale"}
         mappings.check(policy, env, rules)

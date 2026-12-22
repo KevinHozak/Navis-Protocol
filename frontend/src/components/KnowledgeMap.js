@@ -8,7 +8,7 @@ import HistoricalReview from './HistoricalReview';
 import VaultHealth from './VaultHealth';
 import { Activity, TrendingUp, History, Network, RefreshCw, X } from 'lucide-react';
 import { API_BASE, apiFetch, isTauriRuntime } from '../lib/desktopApi';
-import { connectionLabel, initial, layout, title } from '../lib/knowledgeMap.mjs';
+import { connectionLabel, dismissalKey, explanation, initial, layout, readDismissals, title } from '../lib/knowledgeMap.mjs';
 import TopicCanvas from './TopicCanvas';
 
 const control = 'inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 hover:border-teal-400 focus-visible:outline-teal-300';
@@ -90,11 +90,11 @@ function Reader({ backLabel, node, generation, close, invalidate }) {
   </Modal>;
 }
 
-function Results({ heading, map, selected, select, open }) {
-  const [links, setLinks] = useState(false);
+function Results({ heading, map, selected, select, open, toggle }) {
+  const [tab, setTab] = useState(0);
   const [limit, setLimit] = useState(30);
   const previous = useRef(null);
-  const list = links ? map.edges : map.nodes;
+  const list = [map.nodes, map.edges, map.hidden][tab];
   function inspect(item, event) {
     previous.current = event.currentTarget;
     select(item);
@@ -115,8 +115,12 @@ function Results({ heading, map, selected, select, open }) {
     {selected && <section className="space-y-3 p-3">
       <button className={control} onClick={() => { select(null); previous.current?.focus(); }}>Back to list</button>
       {selected.path ? <p>{selected.label} · {selected.edges.length} visible connections</p> : <>
-        {selected.linkedFrom.length ? <p className="text-amber-300">Saved wikilink from {sources.filter(n => selected.linkedFrom.includes(n.id)).map(title).join(' and ')}</p> : <p className="text-sky-300">{selected.basis === 'title' ? 'Inferred from shared title terms' : 'Inferred from shared terms'}</p>}
-        {!!selected.topics.length && <p>{selected.topics.join(' · ')}</p>}
+        {selected.linkedFrom.length ? <p className="text-amber-300">Saved wikilink from {sources.filter(n => selected.linkedFrom.includes(n.id)).map(title).join(' and ')}</p> : <p className="text-sky-300">{explanation(selected)}</p>}
+        {!!selected.topics.length && <p className="break-words">{selected.topics.join(' · ')}</p>}
+        {!selected.linkedFrom.length && selected.dismissalId && <button className={control} onClick={() => {
+          toggle(selected);
+          heading.current.focus();
+        }}>{selected.dismissed ? 'Restore connection' : 'Dismiss suggestion'}</button>}
       </>}
       {sources.map(node => <div key={node.id} className="space-y-1 break-all">
         <button className={control} onClick={() => open(node)}>Open {title(node)}</button>
@@ -125,10 +129,10 @@ function Results({ heading, map, selected, select, open }) {
       </div>)}
       {selected.edges?.map(row)}
     </section>}
-    <div className="flex gap-2 p-3">
-      {['Notes', 'Connections'].map((name, i) => <button key={name} aria-pressed={links === !!i}
+    <div className="flex flex-wrap gap-2 p-3">
+      {['Notes', 'Connections', 'Dismissed (' + map.hidden.length + ')'].map((name, i) => <button key={name} aria-pressed={tab === i}
         className={control + ' aria-pressed:border-teal-400 aria-pressed:text-teal-200'}
-        onClick={() => { setLinks(!!i); select(null); setLimit(30); }}>{name}</button>)}
+        onClick={() => { setTab(i); select(null); setLimit(30); }}>{name}</button>)}
     </div>
     {list.slice(0, limit).map(row)}
     {limit < list.length && <button className={control} onClick={() => setLimit(limit + 30)}>Show more</button>}
@@ -140,7 +144,30 @@ function Explorer({ data, open }) {
   const [filters, setFilters] = useState(initial);
   const [revision, setRevision] = useState(0);
   const [selected, select] = useState(null);
-  const map = useMemo(() => layout(data, filters), [data, filters]);
+  const [dismissed, setDismissed] = useState(() => {
+    try { return readDismissals(window.localStorage); } catch { return new Set(); }
+  });
+  const [notice, setNotice] = useState('');
+  function toggle(edge) {
+    if (edge.linkedFrom.length || !edge.dismissalId) return;
+    const change = ids => {
+      if (edge.dismissed) ids.delete(edge.dismissalId);
+      else ids.add(edge.dismissalId);
+      return ids;
+    };
+    const message = edge.dismissed ? 'Connection restored.' : 'Suggestion dismissed.';
+    try {
+      const next = change(readDismissals(window.localStorage));
+      window.localStorage.setItem(dismissalKey, JSON.stringify([...next]));
+      setDismissed(next);
+      setNotice(message);
+    } catch {
+      setDismissed(change(new Set(dismissed)));
+      setNotice(message + ' Local storage unavailable. Change lasts until the map closes.');
+    }
+    select(null);
+  }
+  const map = useMemo(() => layout(data, filters, dismissed), [data, filters, dismissed]);
   function update(next) {
     select(null);
     setFilters(next);
@@ -163,13 +190,14 @@ function Explorer({ data, open }) {
       <span>■ Journal day · ● Library modified date</span>
       <span className="text-amber-300">━━ Wikilink</span><span className="text-sky-300">┄┄ Shared terms</span>
     </div>
+    {notice && <p role="status" className="mb-2 text-teal-200">{notice}</p>}
     {!map.edges.length && <p className="mb-3 text-amber-200">{!data.nodes.length ? 'No eligible notes in the indexed scope.' : !map.nodes.length ? 'No notes match these filters.' : 'No connections found among the visible notes.'}</p>}
     {!!map.nodes.length && <div key={revision} className="grid gap-3 lg:h-[61vh] lg:grid-cols-[minmax(0,1fr)_320px]">
       <TopicCanvas map={map} selected={selected} onSelect={item => {
         select(item);
         if (item) heading.current?.focus();
       }} />
-      <Results heading={heading} map={map} selected={selected} select={select} open={open} />
+      <Results toggle={toggle} heading={heading} map={map} selected={selected} select={select} open={open} />
     </div>}
   </>;
 }

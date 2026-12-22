@@ -467,3 +467,52 @@ def test_additional_degree_bound_and_stable_ties():
     edges = km.graph(nodes, terms, [{}] * 4, time.monotonic() + 5)["edges"]
     assert edges and edges == km.graph(nodes, terms, [{}] * 4, time.monotonic() + 5)["edges"]
     assert all(sum(i in (e["a"], e["b"]) for e in edges) <= 2 for i in range(4))
+
+
+def test_synthetic_relevance_baseline():
+    from scripts.benchmark_connections import evaluate
+    assert evaluate() == {
+        "useful": 2, "missed": 0, "unexpected": 0, "isolated": 4,
+        "suggested": ["cross_collection", "title"],
+    }
+
+
+def test_dismissal_ids_survive_reindex_and_exclude_saved_edges(vault):
+    def keys():
+        data = build(vault)
+        result = {}
+        for edge in data["edges"]:
+            if edge["linkedFrom"]:
+                assert "dismissalId" not in edge
+            else:
+                pair = tuple(data["nodes"][edge[k]]["path"] for k in ("a", "b"))
+                result[pair] = edge["dismissalId"]
+        return result
+    before = keys()
+    assert before and len(set(before.values())) == len(before)
+    assert all(len(bytes.fromhex(key)) == 32 for key in before.values())
+    (vault / "Library/AAA.md").write_text("xylophone")
+    rebuild(vault)
+    assert keys() == before
+
+
+def test_series_prefix_requires_subject_overlap():
+    nodes = [{"path": "Library/Practical Garden Workshop - " + suffix + ".md"}
+             for suffix in ("Soil drainage", "Winter tools", "Soil testing")]
+    edges = km.graph(nodes, [["placeholder"]] * 3, [{}] * 3, time.monotonic() + 5)["edges"]
+    assert [(e["a"], e["b"]) for e in edges] == [(0, 2)]
+
+
+def test_saved_link_survives_recurring_vocabulary():
+    nodes = [{"path": f"Journal/{i}.md"} for i in range(2)]
+    rows = [["morning", "agenda", "checklist"]] * 2
+    edge, = km.graph(nodes, rows, [{"journal/1": 1}, {}], time.monotonic() + 5)["edges"]
+    assert edge["linkedFrom"] == [0]
+
+
+def test_series_numbers_and_repeated_publication_boilerplate():
+    nodes = [{"path": f"Library/Useful Camera Guide Issue {i}.md"} for i in range(2)]
+    assert not km.graph(nodes, [["lens", "aperture"]] * 2, [{}, {}], time.monotonic() + 5)["edges"]
+    nodes = [{"path": f"Library/{i}.md"} for i in range(3)]
+    terms = [["magazine", "press", "club", w] for w in ("trees", "music", "sailing")]
+    assert not km.graph(nodes, terms, [{}] * 3, time.monotonic() + 5)["edges"]
