@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 // Explicit list avoids discovering ad hoc scripts that may use live services.
 const scripts = [
-  'test-knowledge-map.mjs',
+  'test-knowledge-map.mjs', 'test-vault-health.mjs',
   'test-mapping-preview.mjs',
   'test-topic-trends.mjs',
   'test-roster-readiness.mjs',

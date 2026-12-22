@@ -79,6 +79,69 @@ def trend_report(nodes, terms, tz):
             "timezone": str(tz)}
 
 
+def maintenance(report, names, policy, documents, catalog, deadline, missing):
+    """Opaque assessment keys and candidate flags. Reuse already authorized snapshots."""
+    from types import SimpleNamespace
+    from services.wikilinks import assess_match, kind
+
+    def token(*values):
+        return hashlib.sha256(json.dumps(values).encode()).hexdigest()[:32]
+
+    scope = token(str(policy.root), policy.allowed, policy.denied)
+    paths = [node["path"] for node in report["nodes"]]
+    keys = {category: [token(scope, category, paths[i]) for i in report[category]]
+            for category in ("untagged", "isolated", "skipped")}
+    keys["duplicates"] = [token(scope, "duplicates", sorted(paths[i] for i in group))
+                          for group in report["duplicates"]]
+    keys["links"] = []
+    causes = []
+    pending = defaultdict(dict)
+    for i, (entry, name) in enumerate(zip(report["links"], names)):
+        path = paths[entry["source"]]
+        reason = entry.get("kind", "ambiguous" if entry["ambiguous"] else "unresolved")
+        causes.append(token(scope, reason, name.partition("|")[0]))
+        keys["links"].append(token(scope, "links", path, name, reason))
+        if not missing and reason == "unresolved" and kind(path) and catalog.unique(path):
+            pending[path][entry["line"], name] = i
+
+    def lookup(_, path):
+        text, digest = documents[path][:2]
+        return SimpleNamespace(path=path, text=text, digest=digest)
+
+    eligible = []
+    for path, findings in pending.items():
+        index._check(deadline)
+        source = lookup(policy, path)
+        lines = source.text.splitlines()
+        wanted = {line for line, _ in findings}
+        try:
+            for number, prose, _ in matching_lines(source.text):
+                if number not in wanted:
+                    continue
+                line = lines[number - 1]
+                candidates = set()
+                for count, match in enumerate(LINK.finditer(prose), 1):
+                    index._check(deadline)
+                    if count > 32 or len(match[0]) > 4096:
+                        candidates.clear()
+                        break
+                    name = match[1].strip().casefold() + ("|" if match[2] is not None else "")
+                    key = (number, name)
+                    if key not in findings or line[match.start():match.end()] != match[0]:
+                        continue
+                    row = {"kind": "unresolved"}
+                    assess_match(policy, source, catalog, line, match, row, lookup)
+                    if "after" in row:
+                        candidates.add(findings[key])
+                eligible.extend(sorted(candidates))
+        except (ValueError, VaultAccessError) as exc:
+            if isinstance(exc, VaultAccessError) and exc.code == "deadline_exceeded":
+                raise
+            # Malformed or inaccessible candidates never enable a write.
+            continue
+    return {"scopeId": scope, "findingIds": keys, "repairable": eligible, "causes": causes}
+
+
 def health_report(nodes, edges, digests, problems):
     """Send only eligible source paths and line numbers, never target names or hashes."""
     connected = {edge[key] for edge in edges for key in ("a", "b")}
@@ -225,7 +288,7 @@ def additional_edges(nodes, terms, postings, pairs, deadline):
     return extra
 
 
-def graph(nodes, terms, targets, deadline, *, health_digests=None):
+def graph(nodes, terms, targets, deadline, *, health_digests=None, assessment=None):
     """Sparse overlap scoring. Bound postings instead of comparing every note pair."""
     indices = {node["path"]: i for i, node in enumerate(nodes)}
     catalog = Catalog(indices)
@@ -250,6 +313,7 @@ def graph(nodes, terms, targets, deadline, *, health_digests=None):
                     issue = {"source": i, "line": links[name], "ambiguous": status == "ambiguous"}
                     if status in ("attachment", "unsupported"):
                         issue["kind"] = status
+                    issue["_name"] = name
                     problems.append(issue)
                     if len(problems) > 100000:
                         raise VaultAccessError("inventory_limit_exceeded")
@@ -297,7 +361,11 @@ def graph(nodes, terms, targets, deadline, *, health_digests=None):
     edges = [e for e in edges if relevant(e, nodes, terms, repeated)]
     extra = [e for e in extra if relevant(e, nodes, terms, repeated)]
     if health_digests is not None:
-        return {**health_report(nodes, edges + extra, health_digests, problems), "linkKinds": dict(classification)}
+        report = health_report(nodes, edges + extra, health_digests, problems)
+        names = [problem.pop("_name") for problem in problems]
+        if assessment:
+            report.update(assessment(report, names, catalog))
+        return {**report, "linkKinds": dict(classification)}
     edges.sort(key=lambda e: (-len(e["topics"]), e["a"], e["b"]))
     edges.extend(extra)
     for edge in extra:
@@ -395,7 +463,11 @@ def knowledge_map(root, body):
         if action == "trends":
             data = trend_report(nodes, terms, tz)
         else:
-            data = graph(nodes, terms, targets, deadline, health_digests=digests if action == "health" else None)
+            def assessment(report, names, catalog):
+                return maintenance(report, names, scoped, documents, catalog, deadline, coverage["missing_roots"])
+
+            data = graph(nodes, terms, targets, deadline, health_digests=digests if action == "health" else None,
+                         assessment=assessment)
         if action == "map":
             for edge in data["edges"]:
                 if not edge["linkedFrom"]:

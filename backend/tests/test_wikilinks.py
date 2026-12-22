@@ -432,3 +432,39 @@ def test_repair_fails_closed(vault, event, monkeypatch):
     before = (vault / DAY).read_bytes()
     assert links.wikilinks(vault, body)["state"] in ("changed", "stale", "unavailable")
     assert (vault / DAY).read_bytes() == before
+
+
+def test_health_priorities_and_private_stable_keys(vault):
+    from services.knowledge_map import knowledge_map
+    (vault / OTHER).unlink()
+    source = vault / DAY
+    line = "[[Library/Former/Rest%20Guide#Article|Read]] [[Missing]] [[Other]]"
+    source.write_text(line + "\n![[Library/Former/Rest Guide]]\n[[Library/Former/Rest Guide#Unknown]]")
+    (vault / "Library/Weak.md").write_text("[[Missing]]")
+    rebuild(vault)
+    before = snapshot(vault)
+    data = knowledge_map(vault, {"action": "health"})
+    assert data["state"] == "ready" and len(data["repairable"]) == 1
+    assert snapshot(vault) == before
+    i, = data["repairable"]
+    assert data["links"][i]["line"] == 1
+    assert len(data["findingIds"]["links"]) == len(set(data["findingIds"]["links"])) == 6
+    assert len(set(data["causes"])) == 5
+    assert "Former" not in str(data) and "Missing" not in str(data)
+    source.write_text("\n" + line)
+    rebuild(vault)
+    fresh = knowledge_map(vault, {"action": "health"})
+    assert fresh["scopeId"] == data["scopeId"]
+    assert fresh["findingIds"]["links"][fresh["repairable"][0]] == data["findingIds"]["links"][i]
+    assert fresh["links"][fresh["repairable"][0]]["line"] == 2
+
+
+@pytest.mark.parametrize("field,value", [("line", True), ("line", 1.0), ("column", False)])
+def test_dashboard_decision_cannot_authorize_repair(vault, field, value):
+    body = repair_fixture(vault)
+    before = snapshot(vault)
+    for state in ("Reviewed", "Deferred", "Dismissed"):
+        assert links.wikilinks(vault, dict(body, approved=state))["state"] == "invalid"
+    body["accepted"][field] = value
+    assert links.wikilinks(vault, body)["state"] == "changed"
+    assert snapshot(vault) == before
