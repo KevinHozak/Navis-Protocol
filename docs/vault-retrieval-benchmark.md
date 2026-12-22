@@ -84,3 +84,13 @@ that the answer is absent from all notes.
 Median milliseconds include search, freshness checks and excerpt creation.
 They exclude process startup, evidence preflight and scoring. The benchmark
 uses the Python search service directly, without desktop or MCP transport.
+
+## Comparing contextual retrieval
+
+Repeat the same command with `--context` on the identical frozen plan.
+This calls the read-only context service locally without changing MCP
+configuration. Check both comparison keys before comparing results.
+The context reader limits eligible sources to canonical Journal and Library
+notes. Use judgments from that scope for a fair comparison. The top-five
+scores include inferred results. A cited line hit tests span coverage only.
+Evaluate view-change cues separately with dated positive and negative cases.

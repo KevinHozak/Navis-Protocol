@@ -156,3 +156,19 @@ def test_evidence_checked_before_search(pilot, monkeypatch):
     item["evidence"][0]["sha256"] = "0" * 64
     with pytest.raises(ValueError):
         bench.run([item], None)
+
+
+def test_context_benchmark_uses_same_evidence_and_comparison_key(pilot):
+    item, note, env = pilot
+    target = note.parent / "2026/03/2026-03-07.md"
+    target.parent.mkdir(parents=True)
+    note.rename(target)
+    item["evidence"][0]["path"] = "Journal/2026/03/2026-03-07.md"
+    bench.index.rebuild_index(bench.VaultPolicy.from_env(env), env["NAVIS_MCP_STATE_DIR"])
+    plan = [item, case("negative", name="two")]
+    baseline = bench.run(plan, None)
+    context = bench.run(plan, None, context=True)
+    assert baseline["comparison_key"] == context["comparison_key"]
+    assert context["results"]["agent"]["positive"]["evidence_line_hit5"] == 1
+    assert context["results"]["agent"]["negative"]["correct_empty"] == 1
+    assert "orchard" not in json.dumps(context)
