@@ -6,6 +6,22 @@ Select a shared term to find pages in multiple documents. Results cite the
 approved file, its Library note and the one-based PDF page. TXT has no page
 numbers. Check coverage even when the search returns zero matches.
 
+### Preview a local selection
+
+From the repository root in PowerShell, supply a JSON array of 1 to 32
+Vault-relative paths (up to 64 KiB). Keep the output private.
+
+```powershell
+'["Library/Files/Guide.pdf"]' | backend/.venv/Scripts/python.exe backend/preview_documents.py
+```
+
+The preview checks attachment metadata and suggests indexed Library notes
+with the same filename stem, ignoring case. Review missing files, missing
+notes and multiple matches. Duplicate rows refer to the first occurrence
+of a path, starting at one. Content duplicates are detected only during
+approved search. Preview never opens attachment contents or saves approvals.
+A stale matching note requires an index refresh.
+
 ### Approve files
 
 The application Python runtime needs the dependencies in
@@ -58,3 +74,19 @@ Files stored outside Library need a separate access decision.
   `/usr/bin` or `/opt/homebrew/bin`. Rendering and recognition stay local.
   Missing engines, failed recognition and empty OCR have separate labels.
   Verify OCR excerpts against the original page.
+
+### Repeat the disposable extraction pilot
+
+From the repository root, use a Python environment with the backend runtime
+and test requirements installed.
+
+```powershell
+python -m pytest -q -s backend/tests/test_documents.py::test_bounded_document_pilot
+```
+
+The test redirects the local configuration to a temporary Vault. It exercises
+a two-page PDF, a UTF-8 file, a duplicate PDF, invalid text, a missing file,
+a denied path and a separate unapproved file. It checks exact file, note and
+page citations, including a query with terms split across pages. The output
+reports end-to-end query times including extraction and temporary indexing.
+These small fixtures test correctness, not typical Library performance.
