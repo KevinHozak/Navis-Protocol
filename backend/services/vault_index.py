@@ -165,7 +165,8 @@ def _inventory(policy, deadline, *, capture=None):
     policy.require_root()
     coverage = policy.coverage()
     files, visited, directories, candidates = {}, set(), {}, {}
-    pending = [policy.root.joinpath(*p) for p in policy.allowed if "/".join(p) not in coverage["missing_roots"]]
+    roots = tuple(policy.root.joinpath(*p) for p in policy.allowed if "/".join(p) not in coverage["missing_roots"])
+    pending = list(roots)
     entries = total_bytes = 0
     try:
         while pending:
@@ -179,25 +180,21 @@ def _inventory(policy, deadline, *, capture=None):
             visited.add(key)
             # Check ancestors once for configured roots. Descendants are formed
             # exclusively from validated components under already checked dirs.
-            if directory in [policy.root.joinpath(*p) for p in policy.allowed]:
+            if directory in roots:
                 _no_links(directory)
             info = directory.lstat()
             if _is_link(info) or not stat.S_ISDIR(info.st_mode):
                 raise VaultAccessError("source_changed")
             directories[directory] = _directory_signature(info)
+            accepts = policy.child_filter(parts)
+            prefix = relative + "/"
             with os.scandir(directory) as children:
                 for entry in children:
                     _check(deadline)
                     entries += 1
                     if entries > MAX_ENTRIES:
                         raise VaultAccessError("inventory_limit_exceeded")
-                    rel = Path(entry.path).relative_to(policy.root).as_posix()
-                    raw = _path_input(rel)
-                    try:
-                        components = _parts(raw)
-                    except VaultAccessError:
-                        continue
-                    if tuple(rel.split("/")) != components or not policy.allows(components):
+                    if not accepts(entry.name):
                         continue
                     info = entry.stat(follow_symlinks=False)
                     if _is_link(info):
@@ -207,6 +204,7 @@ def _inventory(policy, deadline, *, capture=None):
                     elif stat.S_ISREG(info.st_mode) and Path(entry.name).suffix.casefold() == ".md":
                         if info.st_size > MAX_FILE_BYTES:
                             raise VaultAccessError("file_too_large")
+                        rel = prefix + entry.name
                         if rel not in candidates:
                             total_bytes += info.st_size
                         sizes[rel] = info.st_size

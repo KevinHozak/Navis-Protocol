@@ -525,3 +525,57 @@ def test_cli_and_real_stdio_search_do_not_mutate_vault_or_index(indexed):
     finally:
         logs = wire.close()
         assert wire.proc.returncode == 0 and logs == ""
+
+
+def test_search_profile_preserves_results_and_checks(indexed):
+    from scripts.profile_vault_search import profile
+
+    policy, state, _ = indexed
+    original = index._inventory
+    result, report = profile(policy, state, {"query": "orchard"}, 10)
+    assert index._inventory is original
+    assert result == search(indexed, "orchard")
+    assert len(report["inventory_ms"]) == 2
+    assert {"walk", "probe_wait", "lookup", "hit_validation", "excerpts"} <= report["ms"].keys()
+    assert "orchard" not in json.dumps(report) and "one.md" not in json.dumps(report)
+    (policy.root / "Documentation/one.md").unlink()
+    assert code(lambda: profile(policy, state, {"query": "orchard"}, 10)) == "index_stale"
+    assert index._inventory is original
+
+
+def test_child_filter_matches_full_path_rules(tmp_path):
+    from services.vault_access import _parts, _path_input
+
+    policy = VaultPolicy.from_env(config(tmp_path, NAVIS_MCP_ALLOWED_ROOTS='["Library"]',
+                                         NAVIS_MCP_DENIED_PATHS='["Library/Hidden","Library/100%/Denied.md"]'))
+    for parent in [("Library",), ("Library", "100%"), ("Library", "Ångström"), ("Library", "x" * 1000)]:
+        accepts = policy.child_filter(parent)
+        for name in ["ordinary.md", "Hidden", "DENIED.md", "%2f.md", "a%b.md", "秘密.md",
+                     "secret.txt", ".token", "file.bak", "a.backup.md", "bad\\child", "a/b",
+                     " x.md", "NUL.md", "x.", "x" * 14, "x" * 15, "%" * 5, "file:stream"]:
+            path = parent + (name,)
+            try:
+                expected = _parts(_path_input("/".join(path))) == path and policy.allows(path)
+            except VaultAccessError:
+                expected = False
+            assert accepts(name) == expected, (parent, name)
+    for blocked in [("Library", "hidden"), ("Library", "settings"), ("Journal",)]:
+        assert code(lambda: policy.child_filter(blocked)) == "not_found"
+
+
+def test_second_pass_rechecks_nonmatch_after_lookup(indexed, monkeypatch):
+    policy, _, _ = indexed
+    target = policy.root / "Journal/two.md"
+    original = index._open_probe
+    checks = []
+
+    def revoke(path):
+        if path == target:
+            checks.append(path)
+            if len(checks) == 2:
+                raise PermissionError
+        return original(path)
+
+    monkeypatch.setattr(index, "_open_probe", revoke)
+    assert code(lambda: search(indexed, "orchard")) == "source_unreadable"
+    assert len(checks) == 2
