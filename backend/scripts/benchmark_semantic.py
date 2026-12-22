@@ -1,6 +1,7 @@
 """Reproducible local pilot. Synthetic by default. Private evaluation requires an explicit plan."""
 import argparse
 import json
+import re
 from pathlib import Path
 import shutil
 import sqlite3
@@ -8,7 +9,9 @@ import statistics
 import sys
 import tempfile
 import time
+from collections import Counter
 from contextlib import closing
+from unittest.mock import patch
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -83,14 +86,14 @@ def validate_selection(policy, plan):
         key = " ".join(query.casefold().split())
         if key in queries or len(Discovery("", query, None).keys) < 2:
             raise ValueError("Duplicate or ineligible query")
-        if kind not in ("paraphrase", "name", "unrelated") or (
+        if kind not in ("paraphrase", "name", "exact", "historical", "unrelated") or (
                 expected is not None if kind == "unrelated" else expected not in notes):
             raise ValueError("Invalid relevance judgment")
         queries.add(key)
         kinds.add(kind)
         judged.append((kind, query, expected))
-    if len(kinds) != 3:
-        raise ValueError("Include all three query categories")
+    if kinds not in ({"paraphrase", "name", "unrelated"}, {"exact", "paraphrase", "historical", "unrelated"}):
+        raise ValueError("Include a complete pilot or retrieval case set")
     return judged
 
 
@@ -107,6 +110,7 @@ def measure(policy, state, cases, *, rankings=None):
         if pilot and pilot["status"] != "ready":
             raise RuntimeError("Pilot unavailable. Check pinned assets and dependencies.")
     results = {"name": 0, "paraphrase": 0, "unrelated_with_hits": 0, "wrong_hits": 0}
+    top_three = Counter()
     timings = []
     returned = semantic_hits = 0
     for kind, query, wanted in cases:
@@ -120,18 +124,120 @@ def measure(policy, state, cases, *, rankings=None):
         if rankings is not None:
             rankings.append([h["path"] for h in hits])
         if wanted:
-            results[kind] += int(bool(hits) and hits[0]["path"] == wanted)
+            results[kind] = results.get(kind, 0) + int(bool(hits) and hits[0]["path"] == wanted)
+            top_three[kind] += int(any(h["path"] == wanted for h in hits[:3]))
         else:
             results["unrelated_with_hits"] += bool(hits)
         results["wrong_hits"] += sum(h["path"] != wanted for h in hits)
     mem = process.memory_info()
-    return dict(results, returned=returned, semantic_hits=semantic_hits, build_ms=round(1000 * elapsed, 2),
+    return dict(results, top_three=dict(top_three), returned=returned, semantic_hits=semantic_hits, build_ms=round(1000 * elapsed, 2),
                 median_ms=round(statistics.median(timings), 2), max_ms=round(max(timings), 2),
                 database_bytes=database.stat().st_size, vectors=pilot["count"] if pilot else 0,
                 rss_delta=mem.rss-before, process_peak=getattr(mem, "peak_wset", None))
 
 
-def evaluate(plan, assets, config):
+def article_lines(text):
+    """Recognize a divider-wrapped export, never a generic YAML header."""
+    lines = text.splitlines()
+    if (len(lines) < 7 or lines[0] != "---" or not lines[1].startswith("# ")
+            or not re.fullmatch(r"\*Source: [^*\r\n]+\.pdf\*", lines[2], re.I)
+            or lines[3].strip() or not lines[4].startswith("### ")):
+        return None
+    # Keep line offsets, drop the source and everything after the article.
+    for end in range(6, len(lines)):
+        if lines[end].strip() in ("---", "..."):
+            if lines[end] != "---":
+                return None
+            lines[0] = lines[2] = ""
+            return "\n".join(lines[:end])
+    return None
+
+
+def exclusion_reasons(text):
+    """For a zero-passage note, count each observed reason once, without source data."""
+    from services.knowledge_text import FIELD, HEADING, matching_lines
+
+    reasons = set()
+    if article_lines(text) is not None:
+        reasons.add("article_divider")
+    try:
+        for _, line, scoring in matching_lines(text, trends=True):
+            sample = " ".join(scoring[:220].split())
+            if not sample:
+                stripped = line.strip()
+                if HEADING.match(stripped):
+                    reasons.add("heading")
+                elif FIELD.match(stripped):
+                    reasons.add("metadata")
+                else:
+                    reasons.add("masked")
+            elif len(sample) < 8:
+                reasons.add("short")
+            elif len(sample.split()) < 2:
+                reasons.add("single_word")
+    except ValueError:
+        return {"invalid_structure"}
+    return reasons or {"no_visible_prose"}
+
+
+STRATEGIES = ("current", "headings", "compact", "article")
+
+
+def fallback_passages(text, strategy, original):
+    """Use only masked, line-addressable text when production returns nothing."""
+    from services.knowledge_text import HEADING, matching_lines
+    from services.semantic import LINES
+
+    baseline = original(text)
+    if baseline or strategy == "current":
+        return baseline
+    if strategy == "article":
+        text = article_lines(text)
+        if text is None:
+            return {}
+    result, seen = {}, set()
+    try:
+        for number, line, scoring in matching_lines(text):
+            heading = HEADING.match(line.strip())
+            if strategy == "article" and heading and number != 2:
+                continue
+            if not heading and (strategy == "headings" or scoring.lstrip().startswith("#")):
+                continue
+            # Strip structure only after masking. Never feed raw fields to the encoder.
+            sample = re.sub(r"^\s*(?:#{1,6}\s+|(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)",
+                            "", scoring[:220])
+            sample = " ".join(sample.split())
+            minimum = 5 if strategy == "compact" else 8
+            if (len(result) < LINES and len(sample) >= minimum and sample.casefold() not in seen
+                    and len(re.findall(r"[^\W\d_]+", sample)) >= 2):
+                result[number] = sample
+                seen.add(sample.casefold())
+        # Exhaust the generator to catch malformed endings even at the line cap.
+    except ValueError:
+        return {}
+    return result
+
+
+def evaluate(plan, assets, config, *, strategy="current"):
+    """Run in a dedicated benchmark process. Restore the extractor on every exit."""
+    from services import semantic
+
+    if strategy not in STRATEGIES:
+        raise ValueError("Unknown extraction strategy")
+    original = semantic.passages
+
+    def extract(text):
+        return fallback_passages(text, strategy, original)
+
+    if strategy == "current":
+        report = _evaluate(plan, assets, config)
+    else:
+        with patch.object(semantic, "passages", extract):
+            report = _evaluate(plan, assets, config)
+    return {"strategy": strategy, **report}
+
+
+def _evaluate(plan, assets, config):
     """Measure isolated snapshots. Never refresh or configure the production index."""
     from services import semantic
     from services.vault_settings import settings
@@ -163,6 +269,7 @@ def evaluate(plan, assets, config):
         for folder in roots:
             (root / folder).mkdir(parents=True)
         eligible = 0
+        exclusions = Counter()
         check()
         for name, alias in aliases.items():
             _, text, digest, _ = _snapshot(live, _path_input(name))
@@ -171,6 +278,8 @@ def evaluate(plan, assets, config):
             if samples:
                 eligible += 1
                 control = alias, next(iter(samples.values()))
+            else:
+                exclusions.update(exclusion_reasons(text))
             (root / alias).write_bytes(text.encode("utf8"))
         check()
         policy = VaultPolicy.from_env({"NAVIS_ROOT": str(root), "NAVIS_MCP_TIMEZONE": live.timezone,
@@ -211,22 +320,26 @@ def evaluate(plan, assets, config):
                 raise ValueError("Vectors retained")
         check()
     return {"notes": len(aliases), "eligible": eligible, "revoked": True,
-            "queries": {k: sum(kind == k for kind, _, _ in cases) for k in ("paraphrase", "name", "unrelated")},
+            "excluded_notes_by_reason": dict(sorted(exclusions.items())),
+            "queries": {k: sum(kind == k for kind, _, _ in cases) for k in ("paraphrase", "name", "exact", "historical", "unrelated")},
             "lexical": lexical, "hybrid": hybrid}
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("assets", type=Path)
+    parser.add_argument("--strategy", choices=STRATEGIES, default="current")
     parser.add_argument("--private-stdin", action="store_true", help="Read an opt-in evaluation plan from stdin")
     args = parser.parse_args()
+    if not args.private_stdin and args.strategy != "current":
+        parser.error("Alternative strategies require a private evaluation plan")
     if args.private_stdin:
         from services.wikilinks import CONFIG
         try:
             raw = sys.stdin.buffer.read(65537)
             if len(raw) > 65536:
                 raise ValueError
-            report = evaluate(json.loads(raw), args.assets, Path.home() / CONFIG)
+            report = evaluate(json.loads(raw), args.assets, Path.home() / CONFIG, strategy=args.strategy)
         except Exception:
             sys.exit("Private evaluation failed. Check plan, access, assets and runtime.")
         print(json.dumps(report))

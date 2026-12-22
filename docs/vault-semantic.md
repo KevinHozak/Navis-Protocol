@@ -136,3 +136,43 @@ subset, including freshness checks. RSS deltas are bytes and the process peak
 is cumulative across stages. Results do not establish whole-Vault latency.
 Set NAVIS_TEST_MODEL to the pinned model directory to include real inference
 and revocation checks in the semantic tests.
+
+## Comparing passage selection
+
+Use a dedicated benchmark process for each run. With `--private-stdin`,
+`--strategy` selects one of four policies. The default is `current`.
+These experiments leave the installed extractor, live settings and index
+unchanged. Only use explicitly selected notes. The benchmark temporarily
+substitutes the extractor in its own process for both indexing and citation
+validation. Do not run it inside a server.
+
+- **current** uses the production rules.
+- **headings** tries masked headings only when the note has no usable body.
+- **compact** also considers short prose and list items, with a minimum of
+  five cleaned characters and two alphabetic words.
+- **article** handles a specific Markdown export that starts with a divider,
+  a level-one title, an italic PDF source line, a blank line and a level-three
+  section. It requires a closing divider. It keeps the title and eligible body
+  prose, excludes the source line and section labels, and ignores the footer.
+  This tests the case where a divider looks like the start of front matter.
+
+All fallbacks retain existing nonempty selections, preserve source line
+numbers and keep at most three distinct samples from the first 220 characters
+of each candidate line. Heading and article candidates require eight cleaned
+characters. Masked fields, reference blocks, links and code retain the shared
+Markdown filtering rules. The model budget and similarity threshold stay fixed.
+
+For a retrieval cohort use `exact`, `historical`, `paraphrase` and `unrelated`
+together instead of the three pilot categories. Translate negative cases to
+`unrelated` with null expected paths. Keep query wording fixed. If more than
+16 sources are needed, predeclare balanced cohorts with separate inventories.
+Do not compare their ranks directly with whole-library keyword search.
+
+Reports count first-place hits, top-three hits by positive category, unrelated
+queries with results and individual non-target results. Related notes returns
+at most three sources. This differs from the top-five keyword benchmark.
+Exclusion counts cover notes without a selected passage. A note can have more
+than one reason, so do not sum those counts to estimate excluded notes.
+Repeat runs in reverse strategy order with fresh processes. Check positive
+controls and revocation before comparing ranks, vector counts, database size,
+build time, query latency and resident memory. Keep all measurements private.
