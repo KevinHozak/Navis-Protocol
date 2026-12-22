@@ -330,3 +330,105 @@ def test_case_colliding_destinations_block_writes():
     catalog = links.Catalog([GUIDE, GUIDE.lower(), DAY])
     assert catalog.resolve(DAY, GUIDE)[0] == "ambiguous"
     assert not catalog.unique(GUIDE)
+
+
+def test_moved_link_preview_preserves_anchor_and_alias(vault):
+    policy = VaultPolicy.from_env(links.settings(Path.home() / links.CONFIG))
+    raw = "[[Library/Old/Rest%20Guide#Article|read this]]"
+    (vault / DAY).write_bytes(links.BOM + ("Before " + raw + " after\r\n" + raw).encode())
+    before = snapshot(vault)
+    note = links.read(policy, DAY)
+    rows = links.repair_previews(policy, note, links.Catalog([DAY, GUIDE]))
+    assert [(r["line"], r["column"]) for r in rows] == [(1, 8), (2, 1)]
+    assert rows[0]["before"] == raw and rows[0]["context"] == "Before " + raw + " after"
+    assert rows[0]["after"] == "[[Library/Reading/Rest Guide#Article|read this]]"
+    assert rows[0]["target_digest"] == links.read(policy, GUIDE).digest
+    ambiguous = links.repair_previews(policy, note, links.Catalog([DAY, GUIDE, OTHER]))
+    assert all(r["kind"] == "ambiguous" and "after" not in r for r in ambiguous)
+    assert snapshot(vault) == before
+
+
+def test_repair_preview_skips_unsafe_and_unverified_links(vault):
+    policy = VaultPolicy.from_env(links.settings(Path.home() / links.CONFIG))
+    (vault / DAY).write_text("[[Library/Hidden/Rest Guide]] [[Library/Old/Rest Guide#Missing]] "
+                             "[[scan.pdf]] [[https://invalid]] [[Missing]]")
+    rows = links.repair_previews(policy, links.read(policy, DAY), links.Catalog([DAY, GUIDE]))
+    assert [r["kind"] for r in rows] == ["unresolved", "unresolved", "attachment", "unsupported", "unresolved"]
+    assert not any("after" in row for row in rows)
+
+
+def repair_fixture(vault):
+    from services.knowledge_map import knowledge_map
+    (vault / OTHER).unlink()
+    link = "[[Library/Former/Rest%20Guide#Article|Sleep 💤]]"
+    (vault / DAY).write_bytes(links.BOM + ("前 " + link + " then " + link + "\r\nTail").encode())
+    rebuild(vault)
+    health = knowledge_map(vault, {"action": "health"})
+    finding, = health["links"]
+    body = {"source": health["nodes"][finding["source"]]["path"], "line": finding["line"],
+            "generation": health["generation"]}
+    result = links.wikilinks(vault, dict(body, action="repair-preview"))
+    assert result["state"] == "ready" and len(result["rows"]) == 2
+    return dict(body, action="repair-apply", approved=True, accepted=result["rows"][1])
+
+
+def test_repair_from_dashboard_requires_one_explicit_approval(vault):
+    from services.knowledge_map import knowledge_map
+    body = repair_fixture(vault)
+    original = snapshot(vault)
+    for value in (None, False, 1, "yes"):
+        assert links.wikilinks(vault, dict(body, approved=value))["state"] == "invalid"
+    assert snapshot(vault) == original
+    assert links.wikilinks(vault, body)["state"] == "saved"
+    old = b"Library/Former/Rest%20Guide"
+    start = original[DAY].rindex(old)
+    expected = original[DAY][:start] + original[DAY][start:].replace(old, b"Library/Reading/Rest Guide", 1)
+    assert links.wikilinks(vault, body)["state"] == "stale"
+    rebuild(vault)
+    assert links.wikilinks(vault, body)["state"] == "stale"
+    assert snapshot(vault) == {**original, DAY: expected}
+    health = knowledge_map(vault, {"action": "health"})
+    assert len(health["links"]) == 1
+    body["generation"] = health["generation"]
+    row, = links.wikilinks(vault, dict(body, action="repair-preview"))["rows"]
+    assert links.wikilinks(vault, dict(body, accepted=row))["state"] == "saved"
+    rebuild(vault)
+    assert knowledge_map(vault, {"action": "health"})["links"] == []
+
+
+@pytest.mark.parametrize("event", ["duplicate", "moved", "restored", "denied", "source", "target",
+                                   "tampered", "reindexed", "line", "revoked"])
+def test_repair_fails_closed(vault, event, monkeypatch):
+    body = repair_fixture(vault)
+    if event == "duplicate":
+        (vault / OTHER).write_text("duplicate")
+    elif event == "moved":
+        (vault / GUIDE).rename(vault / "Library/Rest Guide.md")
+    elif event == "restored":
+        (vault / "Library/Former").mkdir()
+        (vault / "Library/Former/Rest Guide.md").write_text("back")
+    elif event == "denied":
+        config = Path.home() / links.CONFIG
+        config.write_text(config.read_text().replace("Library/Hidden", "Library/Reading"))
+    elif event in ("source", "target"):
+        path = vault / (DAY if event == "source" else GUIDE)
+        info = path.stat()
+        path.write_bytes(path.read_bytes()[:-1] + b"x")
+        os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+    elif event == "tampered":
+        body["accepted"]["after"] = "[[Library/Hidden/Private]]"
+    elif event == "reindexed":
+        rebuild(vault)
+    elif event == "line":
+        body["line"] = 2
+    else:
+        original = links.verify
+
+        def revoked(policy, env, expected):
+            if (vault / GUIDE).exists():
+                (vault / GUIDE).unlink()
+            original(policy, env, expected)
+        monkeypatch.setattr(links, "verify", revoked)
+    before = (vault / DAY).read_bytes()
+    assert links.wikilinks(vault, body)["state"] in ("changed", "stale", "unavailable")
+    assert (vault / DAY).read_bytes() == before

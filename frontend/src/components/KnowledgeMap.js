@@ -14,6 +14,10 @@ import TopicCanvas from './TopicCanvas';
 const control = 'inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 hover:border-teal-400 focus-visible:outline-teal-300';
 const messages = {
   loading: 'Checking eligible notes locally…',
+  saved: 'Link repaired. Refresh after the next Vault index update.',
+  changed: 'The repair changed. Refresh and review again.',
+  partial: 'Save could not be verified. Check the source before retrying.',
+  uncertain: 'Save could not be verified. Check the source before retrying.',
   stale: 'The Vault index is out of date. Refresh after the next index update.',
   limit: 'The scan reached its local limit. Try a smaller indexed scope.',
   unavailable: 'Scan unavailable. Check the local Vault index and read permissions.',
@@ -27,14 +31,14 @@ async function request(body) {
       if (!local(location.hostname) || !local(endpoint.hostname) ||
           !['http:', 'https:'].includes(endpoint.protocol)) throw new Error();
     }
-    const endpoint = body.action.startsWith('history-') ? '/api/knowledge-notes/wikilinks' : '/api/knowledge-notes/map';
+    const endpoint = /^(history|repair)-/.test(body.action) ? '/api/knowledge-notes/wikilinks' : '/api/knowledge-notes/map';
     const response = await apiFetch(endpoint, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body), redirect: 'error', cache: 'no-store',
     });
     if (response.ok) return await response.json();
   } catch { /* Never expose local paths from transport errors. */ }
-  return { state: body.action === 'history-apply' ? 'uncertain' : 'unavailable' };
+  return { state: ['history-apply', 'repair-apply'].includes(body.action) ? 'uncertain' : 'unavailable' };
 }
 
 function Modal({ label, close, children }) {
@@ -170,7 +174,23 @@ function Explorer({ data, open }) {
   </>;
 }
 
-function VaultWindow({ close, action }) {
+function VaultWindow({ close, action, saving }) {
+  const [busy, setBusy] = useState(false);
+  async function repair(body) {
+    if (saving.current) return { state: 'unavailable' };
+    saving.current = true;
+    setBusy(true);
+    try {
+      const result = await request(body);
+      if (['saved', 'partial', 'uncertain', 'stale', 'changed'].includes(result.state)) {
+        setData({ state: result.state });
+      }
+      return result;
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
   const health = action === 'health';
   const trends = action === 'trends';
   const label = trends ? 'Topic trends' : health ? 'Vault health' : 'Knowledge map';
@@ -191,14 +211,14 @@ function VaultWindow({ close, action }) {
     <header className="flex flex-wrap items-center gap-3">
       <div className="mr-auto">
         <h2 className="text-xl font-semibold text-white">{label}</h2>
-        {data.state === 'ready' && <p className="mt-1 text-xs text-slate-400">Read only · {data.scope.join(' + ')} · Indexed {new Date(data.indexedAt).toLocaleString()}{data.missing && ' · Some folders unavailable'}</p>}
+        {data.state === 'ready' && <p className="mt-1 text-xs text-slate-400">{health ? 'Review' : 'Read only'} · {data.scope.join(' + ')} · Indexed {new Date(data.indexedAt).toLocaleString()}{data.missing && ' · Some folders unavailable'}</p>}
       </div>
-      <button className={control} disabled={data.state === 'loading'} onClick={refresh}><RefreshCw size={15} />Refresh</button>
-      <button className={control} aria-label={trends ? 'Close trends' : health ? 'Close dashboard' : 'Close map'} onClick={close}><X size={16} /></button>
+      <button className={control} disabled={busy || data.state === 'loading'} onClick={refresh}><RefreshCw size={15} />Refresh</button>
+      <button disabled={busy} className={control} aria-label={trends ? 'Close trends' : health ? 'Close dashboard' : 'Close map'} onClick={close}><X size={16} /></button>
     </header>
     {data.state === 'ready' ? <>
       {trends ? <TopicTrends data={data} open={open} /> :
-        health ? <VaultHealth data={data} open={open} /> : <Explorer data={data} open={open} />}
+        health ? <VaultHealth data={data} open={open} repair={repair} busy={busy} /> : <Explorer data={data} open={open} />}
       {reader && <Reader node={reader} generation={data.generation} close={() => open(null)}
         backLabel={trends ? 'Back to trends' : health ? 'Back to dashboard' : 'Back to map'} invalidate={setData} />}
     </> :
@@ -225,6 +245,6 @@ export default function KnowledgeMap() {
       <DocumentSearch request={request} close={close} control={control} />
     </Modal> : action === 'history' ? <Modal label="Enrich existing notes" close={close}>
       <HistoricalReview request={request} close={close} saving={saving} />
-    </Modal> : action && <VaultWindow action={action} close={close} />}
+    </Modal> : action && <VaultWindow action={action} close={close} saving={saving} />}
   </div>;
 }
