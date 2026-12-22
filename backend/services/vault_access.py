@@ -156,7 +156,7 @@ class VaultPolicy:
         return (not _private(parts) and any(_under(parts, base) for base in self.allowed)
                 and not any(_under(parts, base) for base in self.denied))
 
-    def child_filter(self, parent):
+    def child_filter(self, parent, *, valid_names=None):
         """Compile immediate child rules for one already parsed directory."""
         if not self.allows(parent):
             raise VaultAccessError("not_found")
@@ -170,8 +170,15 @@ class VaultPolicy:
             raw = _path_input(name)
             if len(raw) > remaining or name.casefold() in denied:
                 return False
+            # Only the component grammar is independent of the parent.
+            if valid_names is not None and name in valid_names:
+                return True
             try:
-                return _parts(raw) == (name,) and not _private((name,))
+                if _parts(raw) != (name,) or _private((name,)):
+                    return False
+                if valid_names is not None:
+                    valid_names.add(name)
+                return True
             except VaultAccessError:
                 return False
 
