@@ -155,3 +155,122 @@ def test_manifest_and_ocr_defaults(vault, monkeypatch):
     dest.write_text('{"root":"wrong","documents":[]}')
     assert run(vault)["state"] == "unavailable"
     assert calls == [False]
+
+
+def test_document_pair_preview(vault, monkeypatch):
+    from preview_documents import preview
+    from test_knowledge_map import rebuild
+    name = "Library/Rest Guide.pdf"
+    (vault/name).write_bytes(pdf())
+    (vault/TXT).write_text("unapproved")
+    (vault/"Library/hidden/canary.txt").write_text("restricted")
+    before = snapshot(vault)
+    monkeypatch.setattr(docs, "_binary_snapshot", lambda *args, **kwargs: pytest.fail("attachment read"))
+    assert preview([name, name, PDF, TXT, "Library/hidden/canary.txt", "../outside.pdf"]) == [
+        {"status": "candidate", "file": name, "notes": [GUIDE]},
+        {"status": "duplicate", "first": 1},
+        {"status": "missing_file"},
+        {"status": "missing_note", "file": TXT, "notes": []},
+        {"status": "unavailable"}, {"status": "unavailable"}]
+    assert run(vault)["state"] == "unconfigured"
+    assert snapshot(vault) == before
+    other = "Library/Rest Guide.md"
+    (vault/other).write_text("second match")
+    rebuild(vault)
+    assert preview([name]) == [{"status": "ambiguous", "file": name, "notes": sorted([GUIDE, other])}]
+    with pytest.raises(ValueError):
+        preview([name] * 33)
+
+
+def test_revoking_one_pair_preserves_other_citations(vault):
+    (vault/PDF).write_bytes(pdf())
+    (vault/TXT).write_text("Lavender field")
+    approve(vault, PDF, TXT)
+    before = snapshot(vault)
+    assert len(run(vault, "lavender")["hits"]) == 2
+    manifest = approve(vault, PDF)
+    result = run(vault, "lavender")
+    assert [source["file"] for source in result["sources"]] == [PDF]
+    assert [hit["page"] for hit in result["hits"]] == [2]
+    manifest.unlink()
+    assert run(vault, "lavender")["state"] == "unconfigured"
+    assert snapshot(vault) == before
+
+
+def test_preview_cli(vault):
+    import os
+    import subprocess
+    import sys
+
+    name = "Library/Rest Guide.pdf"
+    (vault/name).write_bytes(pdf())
+    before = snapshot(vault)
+    script = Path(__file__).resolve().parents[1] / "preview_documents.py"
+
+    def invoke(data):
+        return subprocess.run([sys.executable, str(script)], input=data, capture_output=True,
+                              cwd=vault.parent, env=dict(os.environ), timeout=30)
+
+    result = invoke(json.dumps([name]).encode())
+    assert result.returncode == 0 and result.stderr == b""
+    assert json.loads(result.stdout) == [{"file": name, "notes": [GUIDE], "status": "candidate"}]
+    (vault/GUIDE).write_text("changed after indexing")
+    for data in (json.dumps([name]).encode(), b"[" * 2000, b"[]" + b" " * 65535):
+        result = invoke(data)
+        assert result.returncode != 0 and result.stdout == b""
+        assert result.stderr.strip() == b"Preview unavailable. Check the selection, scope and index."
+    assert (vault/name).read_bytes() == before[name]
+    assert not (vault.parent / "state/documents.json").exists()
+
+
+def test_bounded_document_pilot(vault):
+    """Exercise real extraction, with page labels fixed before any search."""
+    from statistics import median
+    from time import perf_counter
+    from preview_documents import preview
+
+    guide = "Library/Rest Guide.pdf"
+    rail = "Library/Rail travel.txt"
+    copy = "Library/Copy.pdf"
+    bad = "Library/Broken.txt"
+    missing = "Library/Missing.txt"
+    denied = "Library/hidden/canary.txt"
+    (vault/guide).write_bytes(pdf())
+    (vault/copy).write_bytes(pdf())
+    (vault/rail).write_text("Lavender railway. Café express.", encoding="utf8")
+    (vault/bad).write_bytes(b"\xff\xfe")
+    (vault/denied).write_text("restrictedword")
+    (vault/TXT).write_text("unapprovedword")
+    before = snapshot(vault)
+    candidates = preview([guide, rail])
+    assert [r["notes"] for r in candidates] == [[GUIDE], [TRIP]]
+    assert run(vault)["state"] == "unconfigured"
+    manifest = vault.parent / "state/documents.json"
+    manifest.write_text(json.dumps({"root": str(vault), "documents": [
+        {"note": TRIP if path == rail else GUIDE, "file": path}
+        for path in (guide, rail, copy, bad, missing, denied)]}))
+    first, second, text = (guide, GUIDE, 1), (guide, GUIDE, 2), (rail, TRIP, None)
+    cases = {"marigold": {first}, "lavender": {second, text}, "lavender meadow": {second},
+             "café": {text}, "marigold lavender": set(), "restrictedword": set(),
+             "unapprovedword": set()}
+    elapsed = []
+    hits = 0
+    for query, expected in cases.items():
+        start = perf_counter()
+        result = run(vault, query)
+        elapsed.append(round((perf_counter() - start) * 1000, 1))
+        assert result["state"] == "ready" and not result["more"]
+        sources = result["sources"]
+        assert [s["status"] for s in sources] == [
+            "processed", "processed", "duplicate", "failed", "missing", "unavailable"]
+        assert sources[0]["counts"] == {"text": 2} and sources[1]["counts"] == {"text": 1}
+        assert sources[2]["original"] == 0
+        actual = [(sources[h["source"]]["file"], sources[h["source"]]["note"], h["page"])
+                  for h in result["hits"]]
+        assert set(actual) == expected and len(actual) == len(expected)
+        hits += len(actual)
+    manifest.unlink()
+    assert run(vault, "lavender")["state"] == "unconfigured"
+    assert snapshot(vault) == before
+    print(json.dumps({"queries": len(cases), "correct_hits": hits, "latency_ms": elapsed,
+                      "median_ms": median(elapsed), "max_ms": max(elapsed)}))
