@@ -5,6 +5,27 @@ using the local read-only Vault configuration. Find an existing tag or select
 **With suggestions**. Suggestions use the area keyword lists and never activate
 automatically. Review the spelling variants, source formats and note count.
 
+### Guided review
+
+**Guided review** appears when eligible tags can add coverage. It lists up to
+five unmapped tags. Each row shows how many more notes the tag would cover
+after the rows above it, with alphabetical ties. Example paths are samples
+of matching notes, including notes that may already have a sector.
+
+Select sectors for any subset. The coverage preview counts each newly
+classified note once. Shared notes have multiple selected tags. Potential
+conflicts identify different proposed sector sets or existing sectors
+outside the proposal. All these sectors coexist. Review the examples before
+deciding whether to keep a proposed combination.
+
+**Review selections** opens a summary without writing. **Edit selections**
+returns to the draft. Only **Approve selected mappings** saves the reviewed
+set together. A stale revision or invalid selection prevents the batch from
+being applied. Closing or returning to the tag list discards the draft.
+After saving, use **Approved** to remove individual mappings.
+
+### Individual tags
+
 Use **Multiple suggestions** to review ambiguous tags. **Example notes** shows
 up to three eligible Library paths in alphabetical order. Coverage counts each
 successfully scanned Library note with any native or approved sector once.

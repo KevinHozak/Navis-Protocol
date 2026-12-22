@@ -235,8 +235,8 @@ def test_review_and_remove(vault):
     assert inventory["native"] == {"#area/home": 1, "#area/self": 1, "#area/world": 1}
     chosen = ["#area/finance", "#area/office"]
     args = dict(key="manual", selected=chosen, revision=inventory["revision"])
-    assert request(vault, "mapping-save", **args)["state"] == "saved"
-    assert request(vault, "mapping-save", **args)["state"] == "changed"
+    assert request(vault, "mapping-save", approved=True, **args)["state"] == "saved"
+    assert request(vault, "mapping-save", approved=True, **args)["state"] == "changed"
     for sector in ("FRONT", "GAUNTLET"):
         rail = request(vault, "rail", sector=sector)
         assert set(rail["paths"]) == {SOURCE, EXAMPLE}
@@ -253,7 +253,7 @@ def test_review_and_remove(vault):
         else:
             assert node["tags"] == sorted(chosen + ["#area/home"])
     latest = request(vault, "mapping-list")
-    assert request(vault, "mapping-save", key="manual", selected=[], revision=latest["revision"])["state"] == "saved"
+    assert request(vault, "mapping-save", approved=True, key="manual", selected=[], revision=latest["revision"])["state"] == "saved"
     assert request(vault, "rail", sector="FRONT")["paths"] == []
     assert request(vault, "open", sector="FRONT")["state"] == "unavailable"
     assert request(vault, "open", sector="DOMESTIC")["state"] == "opened"
@@ -291,7 +291,7 @@ def test_unique_mapping_coverage(vault):
     for key, enabled, gain in [("alpha", True, 1), ("beta", True, 1),
                                ("alpha", False, 1), ("beta", False, 0)]:
         selected = ["#area/finance"] if enabled else []
-        assert request(vault, "mapping-save", key=key, selected=selected,
+        assert request(vault, "mapping-save", approved=True, key=key, selected=selected,
                        revision=inventory["revision"])["state"] == "saved"
         inventory = request(vault, "mapping-list")
         assert inventory["covered"] == baseline + gain
@@ -309,7 +309,94 @@ def test_stale_or_unrecognized_mapping(vault):
     token = request(vault, "mapping-list")["revision"]
     for key, selected in [("forged", ["#area/world"]), ("manual", ["#unknown"]),
                           ("manual", ["#area/home"] * 2)]:
-        assert request(vault, "mapping-save", key=key, selected=selected, revision=token)["state"] == "invalid"
+        assert request(vault, "mapping-save", approved=True, key=key, selected=selected, revision=token)["state"] == "invalid"
     (vault / SOURCE).write_text("#manual #new")
-    assert request(vault, "mapping-save", key="manual", selected=["#area/home"], revision=token)["state"] == "changed"
+    assert request(vault, "mapping-save", approved=True, key="manual", selected=["#area/home"], revision=token)["state"] == "changed"
+    assert not list((vault.parent / "state").glob("area-mappings-*"))
+
+
+def test_guided_queue_counts_only_additional_visible_notes(vault):
+    folder = vault / "Library/Examples"
+    for n, text in enumerate(["#alpha #beta", "#alpha #beta", "#alpha", "#beta #delta",
+                              "#gamma", "#gamma", "#area/home #delta #gamma"]):
+        (folder / f"queue-{n}.md").write_text(text)
+    (vault / DENIED).write_text("#delta #hidden")
+    before = snapshot(vault)
+    review = request(vault, "mapping-list")
+    base = review["covered"]
+    assert review["queue"][:3] == [
+        {"key": "alpha", "gain": 3, "overlap": 0, "projected": base + 3},
+        {"key": "gamma", "gain": 2, "overlap": 0, "projected": base + 5},
+        {"key": "beta", "gain": 1, "overlap": 2, "projected": base + 6},
+    ]
+    assert not {"delta", "hidden"}.intersection(item["key"] for item in review["queue"])
+    assert snapshot(vault) == before
+    assert not list((vault.parent / "state").glob("area-mappings-*"))
+
+
+@pytest.mark.parametrize("approved", [False, None, 1, "yes"])
+def test_mapping_requires_explicit_approval(vault, approved):
+    review = request(vault, "mapping-list")
+    for extra in ({"key": "manual", "selected": ["#area/home"]}, {"changes": {"manual": ["#area/home"]}}):
+        args = dict(extra, revision=review["revision"])
+        if approved is not None:
+            args["approved"] = approved
+        assert request(vault, "mapping-save", **args)["state"] == "invalid"
+    assert not list((vault.parent / "state").glob("area-mappings-*"))
+
+
+def test_guided_approval_is_atomic_and_reversible(vault):
+    folder = vault / "Library/Examples"
+    for n, text in enumerate(["#alpha", "#alpha #beta", "#beta", "#beta #area/home"]):
+        (folder / f"case-{n}.md").write_text(text)
+    before = snapshot(vault)
+    review = request(vault, "mapping-list")
+    assert sum(g["count"] for g in review["groups"] if len(g["keys"]) == 2) == 1
+    assert any(g["keys"] == ("beta",) and g["sectors"] == ("#area/home",) for g in review["groups"])
+    batch = {"alpha": ["#area/self"], "beta": ["#area/finance"]}
+    args = dict(revision=review["revision"], approved=True)
+    for changes in ({}, {**batch, "hidden": ["#area/self"]}, {**batch, "beta": []},
+                    {**batch, "beta": ["#area/missing"]}, list(batch)):
+        assert request(vault, "mapping-save", changes=changes, **args)["state"] == "invalid"
+    assert not list((vault.parent / "state").glob("area-mappings-*"))
+    assert request(vault, "mapping-save", changes=batch, **args)["state"] == "saved"
+    assert request(vault, "mapping-save", changes=batch, **args)["state"] == "changed"
+    current = request(vault, "mapping-list")
+    assert current["covered"] == review["covered"] + 3
+    for key in batch:
+        assert request(vault, "mapping-save", key=key, selected=[], approved=True,
+                       revision=current["revision"])["state"] == "saved"
+        current = request(vault, "mapping-list")
+    assert current == review and snapshot(vault) == before
+
+
+def test_changed_guided_source_rejects_batch(vault):
+    note = vault / EXAMPLE
+    note.write_text("#alpha")
+    review = request(vault, "mapping-list")
+    note.write_text("#bravo")
+    assert request(vault, "mapping-save", revision=review["revision"], approved=True,
+                   changes={"alpha": ["#area/self"]})["state"] == "changed"
+    assert not list((vault.parent / "state").glob("area-mappings-*"))
+
+
+def test_mapping_rechecks_digest_under_lock(vault, monkeypatch):
+    from contextlib import contextmanager
+    from services import area_mappings
+
+    note = vault / EXAMPLE
+    note.write_bytes(b"#alpha")
+    review = request(vault, "mapping-list")
+
+    @contextmanager
+    def race(*args):
+        info = note.stat()
+        note.write_bytes(b"#bravo")
+        os.utime(note, ns=(info.st_atime_ns, info.st_mtime_ns))
+        yield
+
+    monkeypatch.setattr(area_mappings, "review_lock", race)
+    result = request(vault, "mapping-save", approved=True, revision=review["revision"],
+                     changes={"alpha": ["#area/home"]})
+    assert result["state"] == "changed"
     assert not list((vault.parent / "state").glob("area-mappings-*"))

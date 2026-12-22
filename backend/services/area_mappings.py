@@ -62,7 +62,41 @@ def suggest(key):
                   if key == tag[6:] or any(group & words for group in groups))
 
 
+def _guided_queue(uncovered, covered, deadline):
+    """Greedily count additional distinct notes if each preceding term is accepted."""
+    queue, seen = [], set()
+    for _ in range(5):
+        best, gain = None, 0
+        for key, notes in uncovered.items():
+            index._check(deadline)
+            extra = len(notes - seen)
+            if extra and (best is None or extra > gain or (extra == gain and key < best)):
+                best, gain = key, extra
+        if not gain:
+            break
+        notes = uncovered[best]
+        seen.update(notes)
+        queue.append({"key": best, "gain": gain, "overlap": len(notes) - gain,
+                      "projected": covered + len(seen)})
+    return queue
+
+
+def _groups(queue, membership, deadline):
+    """Aggregate intersections for arbitrary subsets without exposing note IDs."""
+    groups = Counter()
+    for keys, sectors in membership:
+        index._check(deadline)
+        match = tuple(item["key"] for item in queue if item["key"] in keys)
+        if match:
+            groups[match, sectors] += 1
+    return [{"keys": keys, "sectors": sectors, "count": count}
+            for (keys, sectors), count in groups.items()]
+
+
 def review(policy, env, rules, body, deadline, *, target=None):
+    saving = body["action"] == "mapping-save"
+    if saving and body.get("approved") is not True:
+        return {"state": "invalid"}
     roots = tuple(p for p in policy.allowed if p[0].casefold() == "library")
     if not roots:
         raise VaultAccessError("not_found")
@@ -76,6 +110,8 @@ def review(policy, env, rules, body, deadline, *, target=None):
     aliases, formats, overlaps = defaultdict(set), defaultdict(set), defaultdict(Counter)
     paths, origins = [], {}
     samples = defaultdict(list)
+    uncovered = defaultdict(set)
+    membership = []
     skipped = tagged = covered = 0
     for path in sorted(docs):
         index._check(deadline)
@@ -97,7 +133,11 @@ def review(policy, env, rules, body, deadline, *, target=None):
                 origins[path] = ("Native + mapped" if target in native and target in via else
                                  "Native" if target in native else "Mapped")
             continue
-        covered += bool(native or mapped(keys, rules))
+        sectors = native | mapped(keys, rules)
+        classified = bool(sectors)
+        if not saving and keys:
+            membership.append((set(keys), tuple(sorted(sectors))))
+        covered += classified
         native_counts.update(native)
         tagged += bool(keys)
         active = keys.keys() & rules.keys()
@@ -105,6 +145,8 @@ def review(policy, env, rules, body, deadline, *, target=None):
             if "#" + key in PROFILES:
                 continue
             counts[key] += 1
+            if not classified and key not in rules:
+                uncovered[key].add(path)
             if len(samples[key]) < 3:
                 samples[key].append(path)
             aliases[key].update(name for name, _ in variants)
@@ -113,28 +155,44 @@ def review(policy, env, rules, body, deadline, *, target=None):
             overlaps[key][tuple(sorted(others))] += 1
         if len(counts) > 25000:
             raise VaultAccessError("inventory_limit_exceeded")
-    if index._inventory(scoped, deadline) != (files, coverage):
+    if not saving and index._inventory(scoped, deadline) != (files, coverage):
         raise VaultAccessError("source_changed")
     check(policy, env, rules)
     if target:
         return {"state": "ready", "paths": paths, "origins": origins}
     token = revision.hexdigest()
-    if body["action"] == "mapping-save":
-        key, selected = body["key"], body["selected"]
-        if not valid(selected) or key not in counts:
-            return {"state": "invalid"}
+    queue = _guided_queue(uncovered, covered, deadline)
+    if saving:
         if token != body.get("revision"):
             return {"state": "changed"}
         updated = dict(rules)
-        if selected:
-            updated[key] = selected
+        if "changes" in body:
+            changes = body["changes"]
+            allowed = {item["key"] for item in queue}
+            if ("key" in body or "selected" in body or not isinstance(changes, dict)
+                    or not changes or not changes.keys() <= allowed
+                    or not all(tags and valid(tags) for tags in changes.values())):
+                return {"state": "invalid"}
+            updated.update(changes)
         else:
-            updated.pop(key, None)
+            key, selected = body.get("key"), body.get("selected")
+            if not isinstance(key, str) or key not in counts or not valid(selected):
+                return {"state": "invalid"}
+            if selected:
+                updated[key] = selected
+            else:
+                updated.pop(key, None)
         data = json.dumps(updated, sort_keys=True, ensure_ascii=False).encode()
         if len(data) > MAX_STATE:
             return {"state": "limit"}
+        # A same-length edit can preserve timestamps while approval waits.
+        expected = {path: digest for path, (_, digest) in docs.items()}
+        docs.clear()
         with review_lock(policy, env):
             index._check(deadline)
+            if (index._inventory(scoped, deadline, capture=docs) != (files, coverage)
+                    or any(digest != expected[path] for path, (_, digest) in docs.items())):
+                raise VaultAccessError("source_changed")
             check(policy, env, rules)
             if rules != updated:
                 atomic_bytes(location(policy, env), data)
@@ -150,5 +208,6 @@ def review(policy, env, rules, body, deadline, *, target=None):
                      "count": count, "examples": samples[key], "suggested": suggest(key), "approved": rules.get(key, []),
                      "overlaps": list(overlaps[key].items())})
     return {"state": "ready", "revision": token, "rows": rows, "native": dict(native_counts),
+            "queue": queue, "groups": _groups(queue, membership, deadline),
             "covered": covered, "scanned": len(docs) - skipped, "skipped": skipped, "tagged": tagged,
             "areas": sorted(PROFILES)}
