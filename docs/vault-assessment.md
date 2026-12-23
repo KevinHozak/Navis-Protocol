@@ -68,3 +68,46 @@ destination and approve one column at a time. Other links on the same line
 remain unchanged. After a save, wait for reindexing and refresh before
 reviewing another occurrence. A changed generation, source, destination or
 access scope can invalidate a pending repair.
+
+
+## Knowledge quality and regression checks
+
+Run `python backend/assess_quality.py` for a disposable example. Add
+`--live` only for an authorized local read with the existing configured index.
+Keep stdout and all evidence outside the repository. Even aggregate counts,
+timings and inventory fingerprints are private. The command writes no report
+files. A failed assessment exits nonzero. Check both `valid` and `unavailable`.
+Missing optional evidence does not invalidate otherwise stable observations.
+
+With `--evidence-stdin`, supply one trusted UTF-8 JSON object up to 2 MiB.
+All properties are optional.
+
+- `previous` is a prior quality report from the same mode.
+- `plan` is the frozen benchmark case array. `context` is the aggregate JSON
+  from scripts/benchmark_retrieval.py run with --context on that plan.
+  Only agent scores are summarized. Citation hits require a matching evidence
+  line in the first five. Negative controls are counted separately.
+- `connections` contains the map generation and a pairs array of up to 512
+  unique triples [lower node index, higher node index, label]. Use the original
+  generation’s node order. Labels are useful, recurring, series or uncertain.
+  Precision counts useful among retained, decided inferred pairs. Lost useful
+  counts useful pairs absent from the inferred set. Rejudge after changes to
+  node order or meaning. Fingerprints establish compatibility, not authenticity.
+
+Compare warm service observations only after stable source and index checks,
+complete scope and identical cold and warm counts. Workload comparisons require
+matching configuration, inventory, attachment metadata and coverage. Retrieval
+requires matching plan, generation and inventory. Relevance requires matching
+sample and generation. Missing or incompatible measures have no delta.
+Classification uses scanned notes and includes recognized mappings. Potential
+gain estimates distinct additional coverage from the guided queue. Isolation
+excludes skipped nodes. Link findings include manual cases and attachments.
+Counts imply no approval to edit notes or settings.
+
+Review drops of five percentage points in classification, retrieval or relevance,
+a five-point rise in isolation, or any additional skipped node, lost useful
+pair or false positive. Link and duplicate increases must reach 10% and at
+least five findings or three groups respectively. Warm calls and median
+positive retrieval must slow by both 25% and 250 ms. These are triage
+thresholds. Repeat flagged observations under comparable load before assigning
+a cause. Keep historical samples separate from human validation.

@@ -168,6 +168,7 @@ def test_context_benchmark_uses_same_evidence_and_comparison_key(pilot):
     plan = [item, case("negative", name="two")]
     baseline = bench.run(plan, None)
     context = bench.run(plan, None, context=True)
+    assert baseline["method"] == "keyword" and context["method"] == "context"
     assert baseline["comparison_key"] == context["comparison_key"]
     assert context["results"]["agent"]["positive"]["evidence_line_hit5"] == 1
     assert context["results"]["agent"]["negative"]["correct_empty"] == 1

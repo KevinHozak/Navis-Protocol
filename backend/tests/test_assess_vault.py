@@ -135,3 +135,15 @@ def test_stale_index_is_reported_without_repair(configured):
 def test_unexpected_service_text_is_never_forwarded():
     result = benchmark.measure(lambda: {"state": "ready"}, lambda d: {"notes": "private-canary"})
     assert result["state"] == "error" and "private-canary" not in json.dumps(result)
+
+
+def test_dashboard_backlog_is_aggregate_and_checks_alignment():
+    data = dict(state="ready", nodes=[{}], links=[{}, {}, {}], duplicates=[], isolated=[], untagged=[],
+                skipped=[], repairable=[1], causes=["private-canary", "other", "private-canary"], missing=True)
+    report = benchmark.measure(lambda: data, benchmark.dashboard)
+    assert report["repair_candidates"] == 1 and report["manual_links"] == 2
+    assert report["recurring_causes"] == 1 and report["links_with_recurring_cause"] == 2
+    assert not report["complete_scope"] and "private-canary" not in json.dumps(report)
+    for patch in ({"causes": []}, {"repairable": [3]}, {"repairable": [1, 1]}):
+        failed = benchmark.measure(lambda: {**data, **patch}, benchmark.dashboard)
+        assert failed["state"] == "error" and "manual_links" not in failed
