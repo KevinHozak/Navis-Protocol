@@ -1,5 +1,6 @@
 """Aggregate-only, local knowledge benchmark. Synthetic by default."""
 import argparse
+from collections import Counter
 from contextlib import redirect_stderr, redirect_stdout
 import json
 import os
@@ -115,6 +116,25 @@ def document_counts(data):
             "omitted_pages": sum(s.get("omitted", 0) for s in sources)}
 
 
+def dashboard(data):
+    """Count findings, never expose target identifiers or infer user decisions."""
+    counts = {k: len(data[k]) for k in ("nodes", "links", "duplicates", "isolated", "untagged", "skipped")}
+    causes = Counter(data["causes"])
+    reasons = Counter(row.get("kind") or ("ambiguous" if row.get("ambiguous") else "unresolved")
+                      for row in data["links"])
+    eligible = set(data["repairable"])
+    if (len(data["causes"]) != counts["links"] or len(eligible) != len(data["repairable"])
+            or any(isinstance(i, bool) or not isinstance(i, int) for i in eligible)
+            or not eligible.issubset(range(counts["links"]))):
+        raise ValueError("Inconsistent maintenance evidence")
+    return {**counts, "repair_candidates": len(eligible), "manual_links": counts["links"] - len(eligible),
+            "attachments": reasons["attachment"], "unsupported": reasons["unsupported"],
+            "ambiguous": reasons["ambiguous"], "unresolved": reasons["unresolved"],
+            "recurring_causes": sum(n > 1 for n in causes.values()),
+            "links_with_recurring_cause": sum(n for n in causes.values() if n > 1),
+            "complete_scope": not data["missing"]}
+
+
 def history(data):
     options = data["options"]
     return {"eligible": data["total"], "sampled": len(data["rows"]),
@@ -122,7 +142,41 @@ def history(data):
             "suggestions": len(options), "with_evidence": sum(bool(o.get("topics")) for o in options)}
 
 
-def services(policy, state, budget, hashes, live):
+def classification(data):
+    queue = data["queue"]
+    return {**{k: data[k] for k in ("scanned", "skipped", "tagged", "covered")},
+            "potential_gain": sum(row["gain"] for row in queue)}
+
+
+def map_counts(data, sample=None):
+    edges = data["edges"]
+    inferred = {(e["a"], e["b"]) for e in edges if not e["linkedFrom"]}
+    result = {"notes": len(data["nodes"]), "edges": len(edges), "clusters": len(data["clusters"]),
+              "inferred": len(inferred), "saved": len(edges) - len(inferred)}
+    if not sample or sample.get("generation") != data["generation"]:
+        return result
+    pairs = sample.get("pairs")
+    if not isinstance(pairs, list) or not 1 <= len(pairs) <= 512:
+        return result
+    seen = set()
+    labels = ("useful", "series", "recurring", "uncertain")
+    counts = {k: 0 for k in labels}
+    kept = dict(counts)
+    for row in pairs:
+        if not isinstance(row, list) or len(row) != 3:
+            return result
+        a, b, label = row
+        if (not all(isinstance(i, int) and not isinstance(i, bool) for i in (a, b))
+                or not 0 <= a < b < result["notes"] or (a, b) in seen or label not in labels):
+            return result
+        seen.add((a, b))
+        counts[label] += 1
+        kept[label] += (a, b) in inferred
+    return {**result, **{f"sample_{k}": v for k, v in counts.items()},
+            **{f"retained_{k}": v for k, v in kept.items()}}
+
+
+def services(policy, state, budget, hashes, live, *, sample=None):
     root = policy.root
     journal = sorted(p for p in hashes if wikilinks.kind(p) == "Journal")
     library = sorted(p for p in hashes if area_tags.eligible(p))
@@ -157,18 +211,16 @@ def services(policy, state, budget, hashes, live):
         "tags": measure(tag_preview, lambda d: quality(d["suggestions"], "topics",
                         lambda i: i["tag"] == "#area/self", live)) if target else {"state": "no_sample"},
         "mappings": measure(lambda: area_tags.area_tags(root, {"action": "mapping-list"}),
-                            lambda d: {k: d[k] for k in ("scanned", "skipped", "tagged")}),
-        "map": measure(lambda: mapped("map"), lambda d: {
-            "notes": len(d["nodes"]), "edges": len(d["edges"]), "clusters": len(d["clusters"])}),
-        "dashboard": measure(lambda: mapped("health"), lambda d: {
-            k: len(d[k]) for k in ("nodes", "links", "duplicates", "isolated", "untagged", "skipped")}),
+                            classification),
+        "map": measure(lambda: mapped("map"), lambda d: map_counts(d, sample)),
+        "dashboard": measure(lambda: mapped("health"), dashboard),
         "history": measure(explore, history),
         "trends": measure(lambda: mapped("trends"), trends),
         "documents": measure(lambda: mapped("documents", query="sleep"), document_counts),
     }
 
 
-def assess(synthetic_home=None):
+def assess(synthetic_home=None, *, sample=None, audit=None):
     live = synthetic_home is None
     config = Path.home() / wikilinks.CONFIG
     env = settings(config)
@@ -207,7 +259,10 @@ def assess(synthetic_home=None):
         first = generation()
     except VaultAccessError:
         first = None
-    runs = {phase: services(policy, state, budget, hashes, live) for phase in ("cold", "warm")}
+    if audit is not None:
+        audit(first, hashes, env, coverage, attachments)
+    options = {"sample": sample} if sample is not None else {}
+    runs = {phase: services(policy, state, budget, hashes, live, **options) for phase in ("cold", "warm")}
     unchanged = None
     try:
         if settings(config) == env:

@@ -141,7 +141,8 @@ def run(cases, config, *, context=False):
     require(check() == (generation, inventory))
     # Private comparison identifiers. Never output queries, paths or snippets.
     key = json.dumps([cases, generation, inventory], ensure_ascii=False, sort_keys=True).encode()
-    return {"comparison_key": hashlib.sha256(key).hexdigest(), "results": report}
+    return {"comparison_key": hashlib.sha256(key).hexdigest(), "results": report,
+            "method": "context" if context else "keyword"}
 
 
 def main():
